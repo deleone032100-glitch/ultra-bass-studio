@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AlertTriangle,
   Download,
   Film,
   Loader2,
@@ -7,6 +8,7 @@ import {
   Play,
   RotateCcw,
   Share,
+  Volume2,
   XCircle,
 } from 'lucide-react';
 import { VIDEO_HEIGHT, VIDEO_WIDTH } from '../renderer/canvasRenderer';
@@ -217,13 +219,41 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
           ) : null}
 
           {exportResult && !isExporting ? (
-            <div className="space-y-2 rounded-xl border border-emerald-500/40 bg-emerald-950/35 p-2.5">
-              <div className="flex items-center justify-between text-xs font-bold text-emerald-300">
-                <span>MP4 listo con audio sincronizado</span>
-                <span className="font-mono">
+            <div
+              className={`space-y-2 rounded-xl border p-2.5 ${
+                exportResult.audioVerified
+                  ? 'border-emerald-500/40 bg-emerald-950/35'
+                  : 'border-amber-500/50 bg-amber-950/35'
+              }`}
+            >
+              <div
+                className={`flex items-center justify-between gap-2 text-xs font-bold ${
+                  exportResult.audioVerified ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  {exportResult.audioVerified ? (
+                    <Volume2 className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                  )}
+                  {exportResult.audioVerified
+                    ? exportResult.engineUsed === 'webcodecs'
+                      ? 'MP4 listo • Audio AAC 48 kHz estéreo verificado'
+                      : 'MP4 listo • Audio verificado (MediaRecorder)'
+                    : 'Video listo (pista de audio no verificada)'}
+                </span>
+                <span className="shrink-0 font-mono">
                   {(exportResult.blob.size / (1024 * 1024)).toFixed(1)} MB
                 </span>
               </div>
+
+              {exportResult.notice ? (
+                <p className="text-[11px] leading-snug text-amber-200/90">
+                  {exportResult.notice}
+                </p>
+              ) : null}
+
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <button
                   type="button"
@@ -242,6 +272,13 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
                   Descargar a Archivos
                 </button>
               </div>
+            </div>
+          ) : null}
+
+          {capabilities?.warningMessage ? (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-[11px] leading-snug text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <span>{capabilities.warningMessage}</span>
             </div>
           ) : null}
 
