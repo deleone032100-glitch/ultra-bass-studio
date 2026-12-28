@@ -1,4 +1,5 @@
-export type WaveStyle = 'dual_mirror' | 'split_center' | 'continuous';
+export type WaveStyle = 'split_center' | 'dual_mirror' | 'continuous';
+export type SpeakerLayout = '1' | '2' | '3' | 'custom';
 export type CenterMode = 'logo' | 'text' | 'both' | 'none';
 export type CountdownFormat = 'mm:ss' | 'elapsed/remaining';
 export type ExportEnginePreference = 'auto' | 'mediarecorder' | 'webcodecs';
@@ -16,6 +17,7 @@ export interface StudioConfig {
   backgroundBassPump: number;
 
   // Sound wave & bass reaction
+  showWaveform: boolean;
   waveStyle: WaveStyle;
   sensitivity: number;
   smoothing: number;
@@ -27,6 +29,21 @@ export interface StudioConfig {
   waveColor: string;
   waveVerticalPosition: number;
   waveBassSpikes: boolean;
+
+  // LED Bass VU Meter (independent layer)
+  showVuMeter: boolean;
+  vuMeterSensitivity: number;
+  vuMeterY: number;
+
+  // Reactive PNG Speakers (Subwoofers)
+  showSpeakers: boolean;
+  speakerLayout: SpeakerLayout;
+  speakerCustomCount: number;
+  speakerSize: number; // 0.15 .. 1.0
+  speakerY: number; // % from top
+  speakerSeparationX: number; // % horizontal spread
+  speakerTilt: number; // degrees (-45 .. 45)
+  speakerBounce: number; // 0 .. 1.5
 
   // Top brand capsule
   showTopPill: boolean;
@@ -68,10 +85,11 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   backgroundDarkness: 0.36,
   backgroundBassPump: 0.032,
 
-  waveStyle: 'dual_mirror',
-  sensitivity: 1.75,
+  showWaveform: true,
+  waveStyle: 'split_center',
+  sensitivity: 1.85,
   smoothing: 0.55,
-  bassFocus: 0.82,
+  bassFocus: 0.85,
   bassThreshold: 0.36,
   waveAmplitude: 155,
   waveStrokeWidth: 4.5,
@@ -80,6 +98,19 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   waveVerticalPosition: 53.5,
   waveBassSpikes: true,
 
+  showVuMeter: true,
+  vuMeterSensitivity: 0.85,
+  vuMeterY: 79,
+
+  showSpeakers: true,
+  speakerLayout: '2',
+  speakerCustomCount: 4,
+  speakerSize: 0.42,
+  speakerY: 53.5,
+  speakerSeparationX: 82,
+  speakerTilt: 12,
+  speakerBounce: 0.85,
+
   showTopPill: true,
   topPillText: 'ULTRA BASS • EL COMPA MX',
   topPillVibration: 1.25,
@@ -87,7 +118,7 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   accentColor: '#38BDF8',
 
   centerMode: 'logo',
-  logoScale: 0.56,
+  logoScale: 0.54,
   logoOffsetY: -10,
   logoGlow: 24,
   logoBassPulse: 0.055,
@@ -103,5 +134,5 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   showCountdown: true,
   showProgressBar: true,
   countdownFormat: 'mm:ss',
-  countdownY: 90,
+  countdownY: 91,
 };

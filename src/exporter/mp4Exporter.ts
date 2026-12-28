@@ -9,6 +9,7 @@ export interface ExportOptions {
   audioContext: AudioContext;
   backgroundImg: HTMLImageElement | null;
   logoImg: HTMLImageElement | null;
+  speakerImg: HTMLImageElement | null;
   fps?: number;
   enginePreference?: ExportEnginePreference;
   signal?: AbortSignal;
@@ -130,6 +131,7 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
     audioContext,
     backgroundImg,
     logoImg,
+    speakerImg,
     fps = 30,
     enginePreference = 'auto',
     signal,
@@ -154,6 +156,7 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
         audioBuffer,
         backgroundImg,
         logoImg,
+        speakerImg,
         fps,
         videoCodec,
         numChannels,
@@ -175,6 +178,7 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
     audioContext,
     backgroundImg,
     logoImg,
+    speakerImg,
     fps,
     signal,
     onProgress,
@@ -186,6 +190,7 @@ async function exportWithWebCodecs(params: {
   audioBuffer: AudioBuffer;
   backgroundImg: HTMLImageElement | null;
   logoImg: HTMLImageElement | null;
+  speakerImg: HTMLImageElement | null;
   fps: number;
   videoCodec: string;
   numChannels: number;
@@ -198,6 +203,7 @@ async function exportWithWebCodecs(params: {
     audioBuffer,
     backgroundImg,
     logoImg,
+    speakerImg,
     fps,
     videoCodec,
     numChannels,
@@ -333,6 +339,7 @@ async function exportWithWebCodecs(params: {
         metrics,
         backgroundImg,
         logoImg,
+        speakerImg,
         clipTimeSec: clipTime,
         clipDurationSec: durationSec,
         fps,
@@ -390,6 +397,7 @@ async function exportWithMediaRecorder(params: {
   audioContext: AudioContext;
   backgroundImg: HTMLImageElement | null;
   logoImg: HTMLImageElement | null;
+  speakerImg: HTMLImageElement | null;
   fps: number;
   signal?: AbortSignal;
   onProgress?: (progress: number, statusText: string) => void;
@@ -400,6 +408,7 @@ async function exportWithMediaRecorder(params: {
     audioContext,
     backgroundImg,
     logoImg,
+    speakerImg,
     fps,
     signal,
     onProgress,
@@ -436,6 +445,7 @@ async function exportWithMediaRecorder(params: {
     metrics: initialMetrics,
     backgroundImg,
     logoImg,
+    speakerImg,
     clipTimeSec: 0,
     clipDurationSec: durationSec,
     fps,
@@ -552,6 +562,7 @@ async function exportWithMediaRecorder(params: {
         metrics,
         backgroundImg,
         logoImg,
+        speakerImg,
         clipTimeSec: clampedElapsed,
         clipDurationSec: durationSec,
         fps,

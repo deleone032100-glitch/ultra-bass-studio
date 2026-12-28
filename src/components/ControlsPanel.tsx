@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Image as ImageIcon,
   Music,
   Sliders,
   Sparkles,
+  Speaker,
   Trash2,
   Type,
   Upload,
@@ -13,6 +15,7 @@ import {
   CenterMode,
   CountdownFormat,
   ExportEnginePreference,
+  SpeakerLayout,
   StudioConfig,
   WaveStyle,
 } from '../types/studio';
@@ -25,7 +28,10 @@ interface ControlsPanelProps {
   bgFileName: string;
   audioFileName: string;
   logoFileName: string;
+  speakerFileName: string;
+  speakerPreviewUrl: string | null;
   hasLogo: boolean;
+  hasCustomSpeaker: boolean;
   audioTotalDuration: number;
   enginePreference: ExportEnginePreference;
   onUpdateConfig: <K extends keyof StudioConfig>(key: K, value: StudioConfig[K]) => void;
@@ -33,6 +39,8 @@ interface ControlsPanelProps {
   onSelectAudioFile: (file: File) => void;
   onSelectLogoFile: (file: File) => void;
   onClearLogo: () => void;
+  onSelectSpeakerFile: (file: File) => void;
+  onClearSpeaker: () => void;
   onChangeEnginePreference: (pref: ExportEnginePreference) => void;
   onResetDefaults: () => void;
 }
@@ -40,17 +48,52 @@ interface ControlsPanelProps {
 const DURATION_PRESETS = [15, 30, 45, 60];
 
 const WAVE_STYLES: Array<{ value: WaveStyle; label: string; desc: string }> = [
-  { value: 'dual_mirror', label: 'Dual Mirror', desc: 'Doble onda simétrica' },
   { value: 'split_center', label: 'Split Center', desc: 'Alas a los lados del logo' },
+  { value: 'dual_mirror', label: 'Dual Mirror', desc: 'Doble onda simétrica' },
   { value: 'continuous', label: 'Continua', desc: 'Línea horizontal clásica' },
 ];
+
+const SPEAKER_LAYOUTS: Array<{ value: SpeakerLayout; label: string }> = [
+  { value: '1', label: '1' },
+  { value: '2', label: '2' },
+  { value: '3', label: '3' },
+  { value: 'custom', label: 'Personalizado' },
+];
+
+const TouchToggle: React.FC<{
+  checked: boolean;
+  label: string;
+  onChange: (checked: boolean) => void;
+}> = ({ checked, label, onChange }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    onClick={() => onChange(!checked)}
+    className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border transition-colors ${
+      checked
+        ? 'border-sky-300/60 bg-sky-500 shadow-[0_0_12px_rgba(56,189,248,0.45)]'
+        : 'border-slate-700 bg-slate-800'
+    }`}
+  >
+    <span
+      className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition-transform ${
+        checked ? 'translate-x-7' : 'translate-x-1'
+      }`}
+    />
+  </button>
+);
 
 export const ControlsPanel: React.FC<ControlsPanelProps> = ({
   config,
   bgFileName,
   audioFileName,
   logoFileName,
+  speakerFileName,
+  speakerPreviewUrl,
   hasLogo,
+  hasCustomSpeaker,
   audioTotalDuration,
   enginePreference,
   onUpdateConfig,
@@ -58,10 +101,12 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
   onSelectAudioFile,
   onSelectLogoFile,
   onClearLogo,
+  onSelectSpeakerFile,
+  onClearSpeaker,
   onChangeEnginePreference,
   onResetDefaults,
 }) => {
-  const [activeTab, setActiveTab] = useState<TabKey>('media');
+  const [activeTab, setActiveTab] = useState<TabKey>('wave');
 
   const maxOffset = Math.max(0, Math.floor(audioTotalDuration > 5 ? audioTotalDuration - 5 : 180));
 
@@ -243,26 +288,39 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
         )}
 
         {activeTab === 'wave' && (
-          <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
-            <div className="flex items-center gap-2">
-              <Activity className="h-5 w-5 text-sky-400" />
-              <h3 className="text-sm font-extrabold text-white">Onda de sonido y bajos</h3>
-            </div>
+          <>
+            {/* SECTION A: Estilo de onda + Bass Reactivity */}
+            <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Activity className="h-5 w-5 text-sky-400" />
+                  <h3 className="text-sm font-extrabold text-white">Estilo de onda</h3>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-400">Mostrar onda</span>
+                  <TouchToggle
+                    checked={config.showWaveform}
+                    label="Mostrar onda de sonido"
+                    onChange={(v) => onUpdateConfig('showWaveform', v)}
+                  />
+                </div>
+              </div>
 
-            {/* Wave Style Selector */}
-            <div className="space-y-2">
-              <span className="text-sm font-semibold text-slate-200">Estilo de onda</span>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {/* Wave Style Selector */}
+              <div className="grid grid-cols-3 gap-2">
                 {WAVE_STYLES.map((st) => {
                   const selected = config.waveStyle === st.value;
                   return (
                     <button
                       key={st.value}
                       type="button"
-                      onClick={() => onUpdateConfig('waveStyle', st.value)}
+                      onClick={() => {
+                        onUpdateConfig('waveStyle', st.value);
+                        if (!config.showWaveform) onUpdateConfig('showWaveform', true);
+                      }}
                       className={`min-h-[54px] rounded-xl border p-2.5 text-left transition active:scale-95 ${
-                        selected
-                          ? 'border-sky-400 bg-sky-500/20 text-white'
+                        selected && config.showWaveform
+                          ? 'border-sky-400 bg-sky-500/20 text-white shadow-sm shadow-sky-500/20'
                           : 'border-slate-700 bg-slate-900/70 text-slate-300'
                       }`}
                     >
@@ -272,100 +330,303 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                   );
                 })}
               </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <TouchSlider
+                  label="Sensibilidad (Sensitivity)"
+                  value={config.sensitivity}
+                  min={0.3}
+                  max={4}
+                  step={0.05}
+                  unit="x"
+                  onChange={(v) => onUpdateConfig('sensitivity', v)}
+                />
+                <TouchSlider
+                  label="Foco en bajos (Bass Focus)"
+                  value={config.bassFocus}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateConfig('bassFocus', v)}
+                />
+                <TouchSlider
+                  label="Suavizado (Smoothing)"
+                  value={config.smoothing}
+                  min={0}
+                  max={0.95}
+                  step={0.05}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateConfig('smoothing', v)}
+                />
+                <TouchSlider
+                  label="Umbral de golpe de bajo"
+                  value={config.bassThreshold}
+                  min={0.1}
+                  max={0.85}
+                  step={0.02}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateConfig('bassThreshold', v)}
+                />
+              </div>
+
+              {config.showWaveform && (
+                <>
+                  <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                    <TouchSlider
+                      label="Amplitud máxima"
+                      value={config.waveAmplitude}
+                      min={50}
+                      max={340}
+                      step={5}
+                      unit="px"
+                      onChange={(v) => onUpdateConfig('waveAmplitude', v)}
+                    />
+                    <TouchSlider
+                      label="Grosor de línea"
+                      value={config.waveStrokeWidth}
+                      min={1.5}
+                      max={12}
+                      step={0.5}
+                      unit="px"
+                      onChange={(v) => onUpdateConfig('waveStrokeWidth', v)}
+                    />
+                    <TouchSlider
+                      label="Brillo (Glow)"
+                      value={config.waveGlow}
+                      min={0}
+                      max={50}
+                      step={1}
+                      onChange={(v) => onUpdateConfig('waveGlow', v)}
+                    />
+                    <TouchSlider
+                      label="Altura de la onda (Y)"
+                      value={config.waveVerticalPosition}
+                      min={25}
+                      max={80}
+                      step={0.5}
+                      unit="%"
+                      onChange={(v) => onUpdateConfig('waveVerticalPosition', v)}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
+                    <span className="text-sm font-semibold text-slate-200">
+                      Picos verticales en golpes fuertes
+                    </span>
+                    <TouchToggle
+                      checked={config.waveBassSpikes}
+                      label="Picos verticales en golpes fuertes"
+                      onChange={(v) => onUpdateConfig('waveBassSpikes', v)}
+                    />
+                  </div>
+                </>
+              )}
             </div>
 
-            <TouchSlider
-              label="Sensibilidad (Sensitivity)"
-              value={config.sensitivity}
-              min={0.3}
-              max={4}
-              step={0.05}
-              unit="x"
-              onChange={(v) => onUpdateConfig('sensitivity', v)}
-            />
+            {/* SECTION B: Medidor LED de Bajos (VU Meter) — Independent Layer */}
+            <div className="space-y-4 rounded-2xl border border-amber-500/30 bg-slate-950/65 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <BarChart3 className="h-5 w-5 text-amber-400" />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">
+                      Medidor LED de bajos (VU Meter)
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Capa independiente • Amarillo → Naranja → Rojo (-20 a 0 dB)
+                    </p>
+                  </div>
+                </div>
+                <TouchToggle
+                  checked={config.showVuMeter}
+                  label="Mostrar VU Meter LED"
+                  onChange={(v) => onUpdateConfig('showVuMeter', v)}
+                />
+              </div>
 
-            <TouchSlider
-              label="Foco en bajos (Bass Focus)"
-              value={config.bassFocus}
-              min={0}
-              max={1}
-              step={0.05}
-              formatValue={(v) => `${Math.round(v * 100)}%`}
-              hint="100% aísla sub-bajos (20–160 Hz); 0% responde a toda la mezcla."
-              onChange={(v) => onUpdateConfig('bassFocus', v)}
-            />
-
-            <TouchSlider
-              label="Suavizado (Smoothing)"
-              value={config.smoothing}
-              min={0}
-              max={0.95}
-              step={0.05}
-              formatValue={(v) => `${Math.round(v * 100)}%`}
-              onChange={(v) => onUpdateConfig('smoothing', v)}
-            />
-
-            <TouchSlider
-              label="Umbral de golpe de bajo"
-              value={config.bassThreshold}
-              min={0.1}
-              max={0.85}
-              step={0.02}
-              formatValue={(v) => `${Math.round(v * 100)}%`}
-              hint="Controla qué tan fuerte debe pegar el bajo para vibrar la cápsula."
-              onChange={(v) => onUpdateConfig('bassThreshold', v)}
-            />
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <TouchSlider
-                label="Amplitud máxima"
-                value={config.waveAmplitude}
-                min={50}
-                max={340}
-                step={5}
-                unit="px"
-                onChange={(v) => onUpdateConfig('waveAmplitude', v)}
-              />
-              <TouchSlider
-                label="Grosor de línea"
-                value={config.waveStrokeWidth}
-                min={1.5}
-                max={12}
-                step={0.5}
-                unit="px"
-                onChange={(v) => onUpdateConfig('waveStrokeWidth', v)}
-              />
-              <TouchSlider
-                label="Brillo (Glow)"
-                value={config.waveGlow}
-                min={0}
-                max={50}
-                step={1}
-                onChange={(v) => onUpdateConfig('waveGlow', v)}
-              />
-              <TouchSlider
-                label="Altura de la onda (Y)"
-                value={config.waveVerticalPosition}
-                min={25}
-                max={80}
-                step={0.5}
-                unit="%"
-                onChange={(v) => onUpdateConfig('waveVerticalPosition', v)}
-              />
+              {config.showVuMeter && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <TouchSlider
+                    label="Sensibilidad LED"
+                    value={config.vuMeterSensitivity}
+                    min={0.25}
+                    max={2.2}
+                    step={0.05}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) => onUpdateConfig('vuMeterSensitivity', v)}
+                  />
+                  <TouchSlider
+                    label="Posición vertical (Y)"
+                    value={config.vuMeterY}
+                    min={15}
+                    max={86}
+                    step={0.5}
+                    unit="%"
+                    onChange={(v) => onUpdateConfig('vuMeterY', v)}
+                  />
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3">
-              <span className="text-sm font-semibold text-slate-200">
-                Picos verticales en golpes fuertes
-              </span>
-              <input
-                type="checkbox"
-                checked={config.waveBassSpikes}
-                onChange={(e) => onUpdateConfig('waveBassSpikes', e.target.checked)}
-                className="h-6 w-6 accent-sky-400"
-              />
+            {/* SECTION C: Bocinas PNG (Subwoofers) */}
+            <div className="space-y-4 rounded-2xl border border-sky-500/30 bg-slate-950/65 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Speaker className="h-5 w-5 text-sky-400" />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">
+                      Bocinas PNG (Subwoofers)
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      {hasCustomSpeaker
+                        ? `PNG: ${speakerFileName}`
+                        : 'Bocina de muestra • Sube tu PNG transparente'}
+                    </p>
+                  </div>
+                </div>
+                <TouchToggle
+                  checked={config.showSpeakers}
+                  label="Activar Bocinas"
+                  onChange={(v) => onUpdateConfig('showSpeakers', v)}
+                />
+              </div>
+
+              {config.showSpeakers && (
+                <>
+                  {/* Quantity / Layout Selector */}
+                  <div className="space-y-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                      Cantidad y acomodo automático
+                    </span>
+                    <div className="grid grid-cols-4 gap-2">
+                      {SPEAKER_LAYOUTS.map((opt) => {
+                        const selected = config.speakerLayout === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => onUpdateConfig('speakerLayout', opt.value)}
+                            className={`min-h-[44px] rounded-xl text-xs font-extrabold transition active:scale-95 ${
+                              selected
+                                ? 'bg-sky-400 text-slate-950 shadow-md shadow-sky-500/25'
+                                : 'border border-slate-700 bg-slate-900 text-slate-200'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {config.speakerLayout === 'custom' && (
+                      <TouchSlider
+                        label="Cantidad personalizada"
+                        value={config.speakerCustomCount}
+                        min={1}
+                        max={6}
+                        step={1}
+                        unit=" bocinas"
+                        onChange={(v) => onUpdateConfig('speakerCustomCount', v)}
+                      />
+                    )}
+                  </div>
+
+                  {/* Upload Transparent PNG Button + Thumbnail */}
+                  <div className="flex items-center gap-2">
+                    <label className="flex min-h-[50px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-sky-400/50 bg-sky-500/10 px-3 py-2.5 text-sm font-bold text-sky-200 transition active:scale-[0.98]">
+                      <Upload className="h-4 w-4 shrink-0" />
+                      <span className="truncate">Elegir bocina PNG desde Fotos o Archivos</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/webp,image/*,.png"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) onSelectSpeakerFile(f);
+                          e.currentTarget.value = '';
+                        }}
+                      />
+                    </label>
+
+                    {speakerPreviewUrl ? (
+                      <div className="flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 p-1">
+                        <img
+                          src={speakerPreviewUrl}
+                          alt="Bocina PNG"
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
+                    ) : null}
+
+                    {hasCustomSpeaker ? (
+                      <button
+                        type="button"
+                        onClick={onClearSpeaker}
+                        aria-label="Restaurar bocina de muestra"
+                        className="flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-300 active:scale-95"
+                      >
+                        <Trash2 className="h-5 w-5" />
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {/* Subwoofer Sliders */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <TouchSlider
+                      label="Tamaño de bocinas"
+                      value={config.speakerSize}
+                      min={0.15}
+                      max={1}
+                      step={0.02}
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) => onUpdateConfig('speakerSize', v)}
+                    />
+                    <TouchSlider
+                      label="Posición vertical (Y)"
+                      value={config.speakerY}
+                      min={15}
+                      max={88}
+                      step={0.5}
+                      unit="%"
+                      onChange={(v) => onUpdateConfig('speakerY', v)}
+                    />
+                    <TouchSlider
+                      label="Separación horizontal (X)"
+                      value={config.speakerSeparationX}
+                      min={10}
+                      max={95}
+                      step={1}
+                      unit="%"
+                      onChange={(v) => onUpdateConfig('speakerSeparationX', v)}
+                    />
+                    <TouchSlider
+                      label="Inclinación (ángulo)"
+                      value={config.speakerTilt}
+                      min={-45}
+                      max={45}
+                      step={1}
+                      formatValue={(v) =>
+                        config.speakerLayout === '1' ? `${v}°` : `${-v}° / ${v}°`
+                      }
+                      onChange={(v) => onUpdateConfig('speakerTilt', v)}
+                    />
+                  </div>
+
+                  <TouchSlider
+                    label="Fuerza de rebote"
+                    value={config.speakerBounce}
+                    min={0}
+                    max={1.5}
+                    step={0.05}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    hint="Rebota y vibra sincronizado con Foco en bajos y Umbral de golpe de bajo."
+                    onChange={(v) => onUpdateConfig('speakerBounce', v)}
+                  />
+                </>
+              )}
             </div>
-          </div>
+          </>
         )}
 
         {activeTab === 'brand' && (
@@ -374,11 +635,10 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
             <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-extrabold text-white">Etiqueta superior (Cápsula)</h3>
-                <input
-                  type="checkbox"
+                <TouchToggle
                   checked={config.showTopPill}
-                  onChange={(e) => onUpdateConfig('showTopPill', e.target.checked)}
-                  className="h-6 w-6 accent-sky-400"
+                  label="Mostrar etiqueta superior"
+                  onChange={(v) => onUpdateConfig('showTopPill', v)}
                 />
               </div>
 
@@ -549,11 +809,10 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
             <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-extrabold text-white">Partículas flotantes</h3>
-                <input
-                  type="checkbox"
+                <TouchToggle
                   checked={config.showParticles}
-                  onChange={(e) => onUpdateConfig('showParticles', e.target.checked)}
-                  className="h-6 w-6 accent-sky-400"
+                  label="Mostrar partículas"
+                  onChange={(v) => onUpdateConfig('showParticles', v)}
                 />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -598,11 +857,10 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
             <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-extrabold text-white">Contador regresivo y pulso</h3>
-                <input
-                  type="checkbox"
+                <TouchToggle
                   checked={config.showCountdown}
-                  onChange={(e) => onUpdateConfig('showCountdown', e.target.checked)}
-                  className="h-6 w-6 accent-sky-400"
+                  label="Mostrar contador regresivo"
+                  onChange={(v) => onUpdateConfig('showCountdown', v)}
                 />
               </div>
 
@@ -630,11 +888,10 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
 
               <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
                 <span className="text-sm font-semibold text-slate-200">Mostrar barra de progreso</span>
-                <input
-                  type="checkbox"
+                <TouchToggle
                   checked={config.showProgressBar}
-                  onChange={(e) => onUpdateConfig('showProgressBar', e.target.checked)}
-                  className="h-6 w-6 accent-sky-400"
+                  label="Mostrar barra de progreso"
+                  onChange={(v) => onUpdateConfig('showProgressBar', v)}
                 />
               </div>
 

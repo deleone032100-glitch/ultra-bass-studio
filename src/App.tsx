@@ -44,13 +44,18 @@ export default function App() {
 
   const bgImgRef = useRef<HTMLImageElement | null>(null);
   const logoImgRef = useRef<HTMLImageElement | null>(null);
+  const speakerImgRef = useRef<HTMLImageElement | null>(null);
   const audioBufferRef = useRef<AudioBuffer | null>(null);
   const bgObjectUrlRef = useRef<string | null>(null);
   const logoObjectUrlRef = useRef<string | null>(null);
+  const speakerObjectUrlRef = useRef<string | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
 
   const [bgFileName, setBgFileName] = useState('troka.jpg (muestra)');
   const [logoFileName, setLogoFileName] = useState('marca_personal.png (muestra)');
+  const [speakerFileName, setSpeakerFileName] = useState('Bocina de muestra');
+  const [speakerPreviewUrl, setSpeakerPreviewUrl] = useState<string | null>(null);
+  const [hasCustomSpeaker, setHasCustomSpeaker] = useState(false);
   const [audioFileName, setAudioFileName] = useState('audio1.mp3 (muestra)');
   const [hasLogo, setHasLogo] = useState(true);
   const [hasAudio, setHasAudio] = useState(false);
@@ -123,6 +128,7 @@ export default function App() {
       audioEngineRef.current?.dispose();
       if (bgObjectUrlRef.current) URL.revokeObjectURL(bgObjectUrlRef.current);
       if (logoObjectUrlRef.current) URL.revokeObjectURL(logoObjectUrlRef.current);
+      if (speakerObjectUrlRef.current) URL.revokeObjectURL(speakerObjectUrlRef.current);
     };
   }, []);
 
@@ -160,6 +166,7 @@ export default function App() {
       metrics,
       backgroundImg: bgImgRef.current,
       logoImg: logoImgRef.current,
+      speakerImg: speakerImgRef.current,
       clipTimeSec: currentClipSec,
       clipDurationSec: cfg.clipDurationSeconds,
       fps: PREVIEW_FPS,
@@ -219,7 +226,6 @@ export default function App() {
     const engine = audioEngineRef.current;
     if (!engine || !audioBufferRef.current || isExporting) return;
 
-    // Must unlock AudioContext synchronously inside click/tap for iPad Safari
     engine.getOrCreateContext();
 
     if (engine.getIsPlaying()) {
@@ -304,6 +310,35 @@ export default function App() {
     setAssetVersion((v) => v + 1);
   }, []);
 
+  const handleSelectSpeakerFile = useCallback(async (file: File) => {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await loadImageFromUrl(url);
+      if (speakerObjectUrlRef.current) URL.revokeObjectURL(speakerObjectUrlRef.current);
+      speakerObjectUrlRef.current = url;
+      speakerImgRef.current = img;
+      setSpeakerPreviewUrl(url);
+      setSpeakerFileName(file.name);
+      setHasCustomSpeaker(true);
+      setConfig((prev) => (prev.showSpeakers ? prev : { ...prev, showSpeakers: true }));
+      setAssetVersion((v) => v + 1);
+    } catch {
+      URL.revokeObjectURL(url);
+    }
+  }, []);
+
+  const handleClearSpeaker = useCallback(() => {
+    if (speakerObjectUrlRef.current) {
+      URL.revokeObjectURL(speakerObjectUrlRef.current);
+      speakerObjectUrlRef.current = null;
+    }
+    speakerImgRef.current = null;
+    setSpeakerPreviewUrl(null);
+    setHasCustomSpeaker(false);
+    setSpeakerFileName('Bocina de muestra');
+    setAssetVersion((v) => v + 1);
+  }, []);
+
   const handleSelectAudioFile = useCallback(async (file: File) => {
     const engine = audioEngineRef.current;
     if (!engine) return;
@@ -340,7 +375,6 @@ export default function App() {
     const buffer = audioBufferRef.current;
     if (!engine || !buffer) return;
 
-    // Unlock AudioContext immediately on user tap (required by iPad Safari)
     const audioCtx = engine.getOrCreateContext();
     engine.pause();
     setIsPlaying(false);
@@ -360,6 +394,7 @@ export default function App() {
         audioContext: audioCtx,
         backgroundImg: bgImgRef.current,
         logoImg: logoImgRef.current,
+        speakerImg: speakerImgRef.current,
         fps: 30,
         enginePreference,
         signal: abortController.signal,
@@ -453,7 +488,10 @@ export default function App() {
             bgFileName={bgFileName}
             audioFileName={audioFileName}
             logoFileName={logoFileName}
+            speakerFileName={speakerFileName}
+            speakerPreviewUrl={speakerPreviewUrl}
             hasLogo={hasLogo}
+            hasCustomSpeaker={hasCustomSpeaker}
             audioTotalDuration={audioTotalDuration}
             enginePreference={enginePreference}
             onUpdateConfig={handleUpdateConfig}
@@ -461,6 +499,8 @@ export default function App() {
             onSelectAudioFile={handleSelectAudioFile}
             onSelectLogoFile={handleSelectLogoFile}
             onClearLogo={handleClearLogo}
+            onSelectSpeakerFile={handleSelectSpeakerFile}
+            onClearSpeaker={handleClearSpeaker}
             onChangeEnginePreference={setEnginePreference}
             onResetDefaults={handleResetDefaults}
           />

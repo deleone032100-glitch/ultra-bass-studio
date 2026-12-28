@@ -59,7 +59,7 @@ function getParticles(count: number): ParticleSeed[] {
   return list;
 }
 
-// Pre-rendered radial bokeh sprite for silky 60fps blurred particles on iPad Safari (no ctx.filter overhead)
+// Pre-rendered radial bokeh sprite for silky 60fps blurred particles on iPad Safari
 let bokehSpriteSoft: HTMLCanvasElement | null = null;
 let bokehSpriteDeep: HTMLCanvasElement | null = null;
 
@@ -90,6 +90,122 @@ function getBokehSprite(deep: boolean): HTMLCanvasElement {
 
   if (deep) bokehSpriteDeep = c;
   else bokehSpriteSoft = c;
+  return c;
+}
+
+// Pre-rendered transparent procedural subwoofer sprite used as default preview until user uploads their own PNG
+let defaultSubwooferSprite: HTMLCanvasElement | null = null;
+
+function getDefaultSubwooferSprite(): HTMLCanvasElement {
+  if (defaultSubwooferSprite) return defaultSubwooferSprite;
+
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d')!;
+  const cx = size / 2;
+  const cy = size / 2;
+
+  // Rear golden/metallic basket accents visible slightly behind left/back rim (gives 3D speaker depth)
+  g.save();
+  const basketGrad = g.createLinearGradient(cx - 210, cy - 210, cx + 210, cy + 210);
+  basketGrad.addColorStop(0, '#facc15');
+  basketGrad.addColorStop(0.45, '#ca8a04');
+  basketGrad.addColorStop(1, '#713f12');
+  g.beginPath();
+  g.arc(cx + 16, cy, 224, 0, Math.PI * 2);
+  g.fillStyle = basketGrad;
+  g.fill();
+  g.restore();
+
+  // Outer dark metallic mounting gasket
+  g.save();
+  const rimGrad = g.createLinearGradient(cx - 220, cy - 220, cx + 220, cy + 220);
+  rimGrad.addColorStop(0, '#f8fafc');
+  rimGrad.addColorStop(0.22, '#64748b');
+  rimGrad.addColorStop(0.5, '#0f172a');
+  rimGrad.addColorStop(0.8, '#cbd5e1');
+  rimGrad.addColorStop(1, '#1e293b');
+  g.beginPath();
+  g.arc(cx, cy, 224, 0, Math.PI * 2);
+  g.fillStyle = rimGrad;
+  g.fill();
+  g.restore();
+
+  // Dark brushed inner flange + 8 mounting bolts
+  g.beginPath();
+  g.arc(cx, cy, 206, 0, Math.PI * 2);
+  g.fillStyle = '#0b0f19';
+  g.fill();
+
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4 + Math.PI / 8;
+    const bx = cx + Math.cos(a) * 213;
+    const by = cy + Math.sin(a) * 213;
+    g.beginPath();
+    g.arc(bx, by, 6.5, 0, Math.PI * 2);
+    g.fillStyle = '#cbd5e1';
+    g.fill();
+    g.beginPath();
+    g.arc(bx, by, 3, 0, Math.PI * 2);
+    g.fillStyle = '#1e293b';
+    g.fill();
+  }
+
+  // Thick high-roll rubber surround
+  const surGrad = g.createRadialGradient(cx - 24, cy - 24, 130, cx, cy, 198);
+  surGrad.addColorStop(0, '#1e293b');
+  surGrad.addColorStop(0.45, '#475569');
+  surGrad.addColorStop(0.75, '#0f172a');
+  surGrad.addColorStop(1, '#020617');
+  g.beginPath();
+  g.arc(cx, cy, 196, 0, Math.PI * 2);
+  g.fillStyle = surGrad;
+  g.fill();
+
+  // Deep subwoofer cone (metallic silver-white like pro car audio sub)
+  const coneGrad = g.createRadialGradient(cx - 32, cy - 36, 18, cx, cy, 162);
+  coneGrad.addColorStop(0, '#ffffff');
+  coneGrad.addColorStop(0.42, '#e2e8f0');
+  coneGrad.addColorStop(0.78, '#94a3b8');
+  coneGrad.addColorStop(1, '#334155');
+  g.beginPath();
+  g.arc(cx, cy, 162, 0, Math.PI * 2);
+  g.fillStyle = coneGrad;
+  g.fill();
+
+  // Subtle concentric acoustic ribs on cone
+  g.strokeStyle = 'rgba(15, 23, 42, 0.16)';
+  g.lineWidth = 3;
+  for (const r of [102, 128, 148]) {
+    g.beginPath();
+    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.stroke();
+  }
+
+  // Center glossy black dust cap
+  const capGrad = g.createRadialGradient(cx - 18, cy - 20, 6, cx, cy, 74);
+  capGrad.addColorStop(0, '#475569');
+  capGrad.addColorStop(0.35, '#0f172a');
+  capGrad.addColorStop(1, '#020617');
+  g.beginPath();
+  g.arc(cx, cy, 72, 0, Math.PI * 2);
+  g.fillStyle = capGrad;
+  g.fill();
+  g.lineWidth = 4;
+  g.strokeStyle = 'rgba(255,255,255,0.22)';
+  g.stroke();
+
+  // Specular arc highlight on dust cap
+  g.beginPath();
+  g.arc(cx, cy, 56, -Math.PI * 0.85, -Math.PI * 0.25);
+  g.strokeStyle = 'rgba(255,255,255,0.35)';
+  g.lineWidth = 5;
+  g.lineCap = 'round';
+  g.stroke();
+
+  defaultSubwooferSprite = c;
   return c;
 }
 
@@ -176,6 +292,7 @@ export interface RenderFrameParams {
   metrics: BassFrameMetrics;
   backgroundImg: HTMLImageElement | null;
   logoImg: HTMLImageElement | null;
+  speakerImg: HTMLImageElement | null;
   clipTimeSec: number;
   clipDurationSec: number;
   fps: number;
@@ -191,6 +308,7 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
     metrics,
     backgroundImg,
     logoImg,
+    speakerImg,
     clipTimeSec,
     clipDurationSec,
     fps,
@@ -223,7 +341,6 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
 
     ctx.drawImage(backgroundImg, drawX, drawY, drawW, drawH);
 
-    // Subtle flash highlight on strong bass hits
     if (metrics.bassPunch > 0.15) {
       ctx.fillStyle = `rgba(255, 255, 255, ${(metrics.bassPunch * 0.045).toFixed(4)})`;
       ctx.fillRect(0, 0, W, H);
@@ -284,17 +401,33 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   }
 
   // =========================================================================
-  // 3. GLOWING HORIZONTAL BASS WAVEFORM
+  // 3. GLOWING HORIZONTAL BASS WAVEFORM (Split Center / Dual Mirror / Continua)
   // =========================================================================
-  drawWaveformLayer(ctx, config, metrics, W, H);
+  if (config.showWaveform) {
+    drawWaveformLayer(ctx, config, metrics, W, H);
+  }
 
   // =========================================================================
-  // 4. TOP VIBRATING CAPSULE + CENTER TRANSPARENT PNG LOGO / EDITABLE TEXT
+  // 4. REACTIVE PNG SUBWOOFERS (Transparent PNG, auto-mirror right, bass bounce)
+  // =========================================================================
+  if (config.showSpeakers) {
+    drawSubwoofersLayer(ctx, config, metrics, speakerImg, frameIndex, W, H);
+  }
+
+  // =========================================================================
+  // 5. TOP VIBRATING CAPSULE + CENTER TRANSPARENT PNG LOGO / EDITABLE TEXT
   // =========================================================================
   drawBrandOverlayLayer(ctx, config, metrics, logoImg, frameIndex, W, H);
 
   // =========================================================================
-  // 5. BOTTOM PROGRESS BAR & DIGITAL COUNTDOWN CLOCK
+  // 6. INDEPENDENT LED BASS VU METER (Dual horizontal segmented LED rows + dB)
+  // =========================================================================
+  if (config.showVuMeter) {
+    drawLedVuMeterLayer(ctx, config, metrics, W, H);
+  }
+
+  // =========================================================================
+  // 7. BOTTOM PROGRESS BAR & DIGITAL COUNTDOWN CLOCK
   // =========================================================================
   if (config.showCountdown) {
     drawCountdownLayer(ctx, config, metrics, clipTimeSec, clipDurationSec, W, H);
@@ -473,6 +606,298 @@ function drawWaveformLayer(
   ctx.restore();
 }
 
+interface SpeakerSlot {
+  x: number;
+  y: number;
+  mirror: boolean;
+  tiltDeg: number;
+  sizeMult: number;
+}
+
+/**
+ * Draws reactive transparent PNG subwoofers (or built-in transparent demo subwoofer)
+ * that thump (scale) and vibrate synchronized with bassFocus & bassThreshold hits.
+ */
+function drawSubwoofersLayer(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  speakerImg: HTMLImageElement | null,
+  frameIndex: number,
+  W: number,
+  H: number
+): void {
+  const source: CanvasImageSource =
+    speakerImg && speakerImg.naturalWidth > 0 && speakerImg.naturalHeight > 0
+      ? speakerImg
+      : getDefaultSubwooferSprite();
+
+  const srcW =
+    speakerImg && speakerImg.naturalWidth > 0 ? speakerImg.naturalWidth : 512;
+  const srcH =
+    speakerImg && speakerImg.naturalHeight > 0 ? speakerImg.naturalHeight : 512;
+
+  const baseSize = 540 * config.speakerSize;
+  const aspect = srcH / srcW;
+  const baseW = aspect >= 1 ? baseSize / aspect : baseSize;
+  const baseH = aspect >= 1 ? baseSize : baseSize * aspect;
+
+  const anchorY = (H * config.speakerY) / 100;
+  const halfSpread = W * 0.44 * (config.speakerSeparationX / 100);
+  const tilt = config.speakerTilt;
+
+  const slots: SpeakerSlot[] = [];
+
+  if (config.speakerLayout === '1') {
+    slots.push({
+      x: W / 2,
+      y: anchorY,
+      mirror: false,
+      tiltDeg: tilt,
+      sizeMult: 1.15,
+    });
+  } else if (config.speakerLayout === '2') {
+    slots.push(
+      {
+        x: W / 2 - halfSpread,
+        y: anchorY,
+        mirror: false,
+        tiltDeg: -tilt,
+        sizeMult: 1,
+      },
+      {
+        x: W / 2 + halfSpread,
+        y: anchorY,
+        mirror: true,
+        tiltDeg: tilt,
+        sizeMult: 1,
+      }
+    );
+  } else if (config.speakerLayout === '3') {
+    // Balanced triangle: 1 centered on top, 2 mirrored on left & right below
+    const triY = Math.max(115, baseH * 0.56);
+    slots.push(
+      {
+        x: W / 2,
+        y: anchorY - triY,
+        mirror: false,
+        tiltDeg: 0,
+        sizeMult: 0.94,
+      },
+      {
+        x: W / 2 - halfSpread,
+        y: anchorY + triY * 0.78,
+        mirror: false,
+        tiltDeg: -tilt,
+        sizeMult: 0.96,
+      },
+      {
+        x: W / 2 + halfSpread,
+        y: anchorY + triY * 0.78,
+        mirror: true,
+        tiltDeg: tilt,
+        sizeMult: 0.96,
+      }
+    );
+  } else {
+    // Custom count (1..6): symmetric side columns with automatic right-side mirroring
+    const count = Math.max(1, Math.min(6, Math.round(config.speakerCustomCount)));
+    if (count === 1) {
+      slots.push({ x: W / 2, y: anchorY, mirror: false, tiltDeg: tilt, sizeMult: 1.1 });
+    } else {
+      const pairs = Math.floor(count / 2);
+      const hasCenterTop = count % 2 === 1;
+      const rowSpacing = Math.max(120, baseH * 0.95);
+      const startRowY = anchorY - ((pairs - 1) * rowSpacing) / 2 + (hasCenterTop ? rowSpacing * 0.25 : 0);
+
+      if (hasCenterTop) {
+        slots.push({
+          x: W / 2,
+          y: startRowY - rowSpacing * 0.85,
+          mirror: false,
+          tiltDeg: 0,
+          sizeMult: 0.88,
+        });
+      }
+
+      for (let r = 0; r < pairs; r++) {
+        const y = startRowY + r * rowSpacing;
+        slots.push(
+          {
+            x: W / 2 - halfSpread,
+            y,
+            mirror: false,
+            tiltDeg: -tilt,
+            sizeMult: pairs >= 3 ? 0.8 : 0.9,
+          },
+          {
+            x: W / 2 + halfSpread,
+            y,
+            mirror: true,
+            tiltDeg: tilt,
+            sizeMult: pairs >= 3 ? 0.8 : 0.9,
+          }
+        );
+      }
+    }
+  }
+
+  // Sub-bass reactive bounce (grow/contract) + punch vibration synchronized with bassFocus & bassThreshold
+  const bounceStrength = config.speakerBounce;
+  const bounceScale =
+    1 + (metrics.bassEnergy * 0.08 + metrics.bassPunch * 0.24) * bounceStrength;
+  const vibAmp = metrics.bassPunch * bounceStrength * 11;
+
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    const vibX = Math.sin(frameIndex * 3.4 + i * 1.7) * vibAmp;
+    const vibY = Math.cos(frameIndex * 4.1 + i * 2.3) * (vibAmp * 0.7);
+    const vibRot = Math.sin(frameIndex * 2.7 + i * 1.1) * metrics.bassPunch * bounceStrength * 2.5;
+    const rad = ((s.tiltDeg + vibRot) * Math.PI) / 180;
+
+    const drawW = baseW * s.sizeMult;
+    const drawH = baseH * s.sizeMult;
+
+    ctx.save();
+    ctx.translate(s.x + vibX, s.y + vibY);
+    ctx.rotate(rad);
+    ctx.scale((s.mirror ? -1 : 1) * bounceScale, bounceScale);
+
+    // Preserve 100% PNG alpha transparency (no background box, only subtle natural drop shadow)
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 22 + metrics.bassPunch * 16;
+    ctx.shadowOffsetY = 8;
+    ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
+
+    ctx.restore();
+  }
+}
+
+const VU_DB_LABELS = ['-20', '-15', '-10', '-7', '-5', '-3', '-2', '-1', '0'];
+const VU_SEGMENTS = 18;
+
+/**
+ * Returns LED segment color & neon glow from Yellow (-20..-10) -> Orange (-7..-3) -> Red (-2..0).
+ */
+function getVuSegmentColors(index: number, total: number): {
+  lit: string;
+  glow: string;
+  unlit: string;
+} {
+  const ratio = index / (total - 1);
+  if (ratio < 0.42) {
+    return {
+      lit: '#fde047', // vibrant yellow
+      glow: '#facc15',
+      unlit: 'rgba(250, 204, 21, 0.14)',
+    };
+  }
+  if (ratio < 0.74) {
+    return {
+      lit: '#fb923c', // vivid orange
+      glow: '#f97316',
+      unlit: 'rgba(249, 115, 22, 0.14)',
+    };
+  }
+  return {
+    lit: '#ef4444', // intense red peak
+    glow: '#dc2626',
+    unlit: 'rgba(239, 68, 68, 0.16)',
+  };
+}
+
+/**
+ * Draws a dual-row horizontal segmented LED Bass VU Meter with centered dB scale
+ * (-20, -15, -10, -7, -5, -3, -2, -1, 0) and neon glow.
+ */
+function drawLedVuMeterLayer(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  W: number,
+  H: number
+): void {
+  const centerY = (H * config.vuMeterY) / 100;
+  const totalWidth = 760;
+  const startX = (W - totalWidth) / 2;
+  const gap = 8;
+  const segW = (totalWidth - gap * (VU_SEGMENTS - 1)) / VU_SEGMENTS;
+  const segH = 22;
+  const rowOffsetY = 30;
+
+  const sens = config.vuMeterSensitivity;
+  const leftLevel = Math.min(1, Math.max(0, metrics.vuLeft * sens));
+  const rightLevel = Math.min(1, Math.max(0, metrics.vuRight * sens));
+  const peakLeftLevel = Math.min(1, Math.max(0, metrics.vuPeakLeft * sens));
+  const peakRightLevel = Math.min(1, Math.max(0, metrics.vuPeakRight * sens));
+
+  const drawRow = (rowCenterY: number, level: number, peakLevel: number) => {
+    const litCount = Math.round(level * VU_SEGMENTS);
+    const peakIndex = Math.min(VU_SEGMENTS - 1, Math.round(peakLevel * VU_SEGMENTS) - 1);
+
+    for (let i = 0; i < VU_SEGMENTS; i++) {
+      const x = startX + i * (segW + gap);
+      const y = rowCenterY - segH / 2;
+      const colors = getVuSegmentColors(i, VU_SEGMENTS);
+      const isLit = i < litCount;
+      const isPeak = i === peakIndex && peakIndex >= litCount && peakLevel > 0.08;
+
+      ctx.save();
+      drawRoundedRectPath(ctx, x, y, segW, segH, 5);
+
+      if (isLit || isPeak) {
+        ctx.fillStyle = colors.lit;
+        ctx.shadowColor = colors.glow;
+        ctx.shadowBlur = isPeak ? 20 : 14 + metrics.bassPunch * 10;
+        ctx.fill();
+
+        // Crisp inner LED diode specular highlight
+        ctx.shadowBlur = 0;
+        drawRoundedRectPath(ctx, x + 2, y + 2, segW - 4, segH * 0.36, 3);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+        ctx.fill();
+      } else {
+        ctx.fillStyle = colors.unlit;
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  };
+
+  ctx.save();
+
+  // Top horizontal LED row (Left / Sub-Bass channel)
+  drawRow(centerY - rowOffsetY, leftLevel, peakLeftLevel);
+
+  // Bottom horizontal LED row (Right / Bass channel)
+  drawRow(centerY + rowOffsetY, rightLevel, peakRightLevel);
+
+  // Centered numeric dB scale (-20, -15, -10, -7, -5, -3, -2, -1, 0)
+  ctx.font = "800 22px 'JetBrains Mono', ui-monospace, 'Courier New', monospace";
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const activeMax = Math.max(leftLevel, rightLevel);
+  for (let i = 0; i < VU_DB_LABELS.length; i++) {
+    const segPairCenter = startX + (i * 2 + 0.5) * (segW + gap) + segW * 0.5;
+    const ratio = i / (VU_DB_LABELS.length - 1);
+    const isHot = ratio <= activeMax + 0.04;
+    const segColors = getVuSegmentColors(i * 2, VU_SEGMENTS);
+
+    ctx.save();
+    ctx.fillStyle = isHot ? '#FFFFFF' : 'rgba(226, 232, 240, 0.55)';
+    ctx.shadowColor = isHot ? segColors.glow : 'rgba(0, 0, 0, 0.9)';
+    ctx.shadowBlur = isHot ? 10 : 6;
+    ctx.fillText(VU_DB_LABELS[i], segPairCenter, centerY + 1);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 function drawBrandOverlayLayer(
   ctx: CanvasRenderingContext2D,
   config: StudioConfig,
@@ -490,7 +915,8 @@ function drawBrandOverlayLayer(
     const shakeMag = bassPunch * config.topPillVibration * 7.5;
     const shakeX = Math.sin(frameIndex * 2.9) * shakeMag;
     const shakeY = Math.cos(frameIndex * 3.7) * (shakeMag * 0.6);
-    const shakeRot = (Math.sin(frameIndex * 2.3) * (bassPunch * config.topPillVibration * 0.9) * Math.PI) / 180;
+    const shakeRot =
+      (Math.sin(frameIndex * 2.3) * (bassPunch * config.topPillVibration * 0.9) * Math.PI) / 180;
     const pillScale = 1 + bassPunch * 0.032 * Math.min(1.5, config.topPillVibration);
 
     const pillCenterY = (H * config.topPillY) / 100 + 36;
@@ -507,7 +933,6 @@ function drawBrandOverlayLayer(
     const pillW = Math.min(W - 80, textW + padX * 2);
     const pillH = 68;
 
-    // Pill background + glowing cyan border
     ctx.save();
     drawRoundedRectPath(ctx, -pillW / 2, -pillH / 2, pillW, pillH, pillH / 2);
     ctx.fillStyle = 'rgba(8, 13, 24, 0.78)';
@@ -519,7 +944,6 @@ function drawBrandOverlayLayer(
     ctx.stroke();
     ctx.restore();
 
-    // Pill crisp text
     ctx.save();
     ctx.fillStyle = '#FFFFFF';
     ctx.shadowColor = 'rgba(255, 255, 255, 0.45)';
@@ -556,7 +980,6 @@ function drawBrandOverlayLayer(
       const aspect = logoImg.naturalHeight / logoImg.naturalWidth;
       const targetH = targetW * aspect;
 
-      // Dark separation shadow + white outer glow
       ctx.save();
       ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
       ctx.shadowBlur = 24;
@@ -627,12 +1050,11 @@ function drawCountdownLayer(
 
   ctx.save();
 
-  // Optional sleek progress bar above the digital clock
   if (config.showProgressBar) {
     const barW = 820;
     const barH = 8;
     const barX = (W - barW) / 2;
-    const barY = anchorY - 56;
+    const barY = anchorY - 52;
 
     ctx.save();
     drawRoundedRectPath(ctx, barX, barY, barW, barH, barH / 2);
@@ -649,7 +1071,6 @@ function drawCountdownLayer(
     ctx.shadowBlur = 14;
     ctx.fill();
 
-    // Glowing head dot
     const dotX = barX + barW * progress;
     const dotY = barY + barH / 2;
     const dotR = 11 * (1 + metrics.bassPunch * 0.28);
@@ -662,13 +1083,12 @@ function drawCountdownLayer(
     ctx.restore();
   }
 
-  // Digital countdown pill & monospaced digits
   ctx.font = "800 44px 'JetBrains Mono', ui-monospace, 'Courier New', monospace";
   const spacing = 5.5;
   const textW = measureSpacedText(ctx, displayText, spacing);
   const boxW = textW + 56;
   const boxH = 66;
-  const boxY = config.showProgressBar ? anchorY + 12 : anchorY;
+  const boxY = config.showProgressBar ? anchorY + 14 : anchorY;
 
   ctx.save();
   drawRoundedRectPath(ctx, W / 2 - boxW / 2, boxY - boxH / 2, boxW, boxH, 14);

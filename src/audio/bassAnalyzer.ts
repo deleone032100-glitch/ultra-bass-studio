@@ -4,6 +4,12 @@ export interface BassFrameMetrics {
   bassEnergy: number;
   bassPunch: number;
   overallEnergy: number;
+  /** 0..1.25 normalized stereo/dual-row LED VU meter levels */
+  vuLeft: number;
+  vuRight: number;
+  /** 0..1.25 short-window peak hold for top & bottom LED rows */
+  vuPeakLeft: number;
+  vuPeakRight: number;
   wavePoints: number[];
   envelopePoints: number[];
 }
@@ -69,6 +75,45 @@ function getAutoTrackGain(buffer: AudioBuffer): number {
 }
 
 /**
+ * Computes low-pass filtered bass RMS for a single channel at a given timestamp.
+ */
+function computeChannelBassRms(
+  ch: Float32Array,
+  sampleRate: number,
+  timeSec: number,
+  cutoffHz: number,
+  autoGain: number
+): number {
+  if (ch.length === 0) return 0;
+  const startSample = Math.max(0, Math.floor(timeSec * sampleRate));
+  const len = Math.min(ch.length - startSample, Math.floor(0.04 * sampleRate));
+  if (len <= 4) return 0;
+
+  const preRoll = Math.min(startSample, 240);
+  const rc = 1 / (2 * Math.PI * cutoffHz);
+  const dt = 1 / sampleRate;
+  const alpha = dt / (rc + dt);
+
+  let lp1 = 0;
+  let lp2 = 0;
+  for (let i = startSample - preRoll; i < startSample; i++) {
+    const s = (ch[i] ?? 0) * autoGain;
+    lp1 += alpha * (s - lp1);
+    lp2 += alpha * (lp1 - lp2);
+  }
+
+  let sumSq = 0;
+  for (let i = 0; i < len; i++) {
+    const s = (ch[startSample + i] ?? 0) * autoGain;
+    lp1 += alpha * (s - lp1);
+    lp2 += alpha * (lp1 - lp2);
+    sumSq += lp2 * lp2;
+  }
+
+  return Math.sqrt(sumSq / len);
+}
+
+/**
  * Extracts a 2-pole low-pass filtered PCM waveform + 160 Hz sub-bass RMS for an exact timestamp.
  */
 function extractBassWindow(
@@ -98,7 +143,6 @@ function extractBassWindow(
   const endSample = Math.min(mono.length, startSample + windowSamples);
   const actualLen = endSample - startSample;
 
-  // Fill FFT input centered around startSample
   for (let i = 0; i < FFT_SIZE; i++) {
     const idx = startSample + i;
     fftInput[i] = idx < mono.length ? mono[idx] * autoGain : 0;
@@ -113,13 +157,11 @@ function extractBassWindow(
     };
   }
 
-  // 2-pole low-pass cutoff: bassFocus=1 -> 150 Hz (pure bass/kick), bassFocus=0 -> 4500 Hz
   const cutoffHz = 150 + Math.pow(1 - bassFocus, 2.2) * 4350;
   const rc = 1 / (2 * Math.PI * cutoffHz);
   const dt = 1 / sampleRate;
   const alpha = dt / (rc + dt);
 
-  // Dedicated 160 Hz sub-bass detector filter
   const subRc = 1 / (2 * Math.PI * 160);
   const subAlpha = dt / (subRc + dt);
 
@@ -177,6 +219,10 @@ export const EMPTY_METRICS: BassFrameMetrics = {
   bassEnergy: 0,
   bassPunch: 0,
   overallEnergy: 0,
+  vuLeft: 0,
+  vuRight: 0,
+  vuPeakLeft: 0,
+  vuPeakRight: 0,
   wavePoints: new Array(96).fill(0),
   envelopePoints: new Array(96).fill(0),
 };
@@ -197,12 +243,19 @@ export function analyzeBassAtTime(
       bassEnergy: 0,
       bassPunch: 0,
       overallEnergy: 0,
+      vuLeft: 0,
+      vuRight: 0,
+      vuPeakLeft: 0,
+      vuPeakRight: 0,
       wavePoints: new Array(pointCount).fill(0),
       envelopePoints: new Array(pointCount).fill(0),
     };
   }
 
   const mono = getMonoChannel(audioBuffer);
+  const leftCh = audioBuffer.getChannelData(0);
+  const rightCh =
+    audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : leftCh;
   const sampleRate = audioBuffer.sampleRate;
   const autoGain = getAutoTrackGain(audioBuffer);
   const clampedTime = Math.max(0, Math.min(audioBuffer.duration, timeSec));
@@ -270,6 +323,37 @@ export function analyzeBassAtTime(
   const effectiveEnergy = combinedBass * bassFocus + combinedFull * (1 - bassFocus);
   const bassEnergy = Math.min(1.75, Math.max(0, effectiveEnergy));
   const overallEnergy = Math.min(1.75, Math.max(0, combinedFull));
+
+  // Dual-row stereo LED VU meter levels + short peak hold (0.3s lookback)
+  const vuCutoff = 160 + (1 - bassFocus) * 1400;
+  const rawLeft = computeChannelBassRms(leftCh, sampleRate, clampedTime, vuCutoff, autoGain);
+  const rawRight = computeChannelBassRms(
+    rightCh,
+    sampleRate,
+    clampedTime,
+    // Slightly warmer band on second row when track is mono so both LED bars feel alive
+    audioBuffer.numberOfChannels > 1 ? vuCutoff : vuCutoff * 1.35,
+    autoGain
+  );
+
+  const vuLeft = Math.min(1.25, Math.pow(Math.max(0, rawLeft * 3.1), 0.85) * 0.72 + bassEnergy * 0.32);
+  const vuRight = Math.min(1.25, Math.pow(Math.max(0, rawRight * 3.1), 0.85) * 0.72 + bassEnergy * 0.28);
+
+  // Peak hold over recent 0.32s so top LED dot lingers like real audio gear
+  let vuPeakLeft = vuLeft;
+  let vuPeakRight = vuRight;
+  for (let p = 1; p <= 4; p++) {
+    const pt = Math.max(0, clampedTime - p * 0.08);
+    const decay = 1 - p * 0.08;
+    const pl =
+      Math.min(1.25, Math.pow(Math.max(0, computeChannelBassRms(leftCh, sampleRate, pt, vuCutoff, autoGain) * 3.1), 0.85)) *
+      decay;
+    const pr =
+      Math.min(1.25, Math.pow(Math.max(0, computeChannelBassRms(rightCh, sampleRate, pt, vuCutoff, autoGain) * 3.1), 0.85)) *
+      decay;
+    if (pl > vuPeakLeft) vuPeakLeft = pl;
+    if (pr > vuPeakRight) vuPeakRight = pr;
+  }
 
   const clampedBass = Math.min(1, bassEnergy);
   const bassPunch =
@@ -345,6 +429,10 @@ export function analyzeBassAtTime(
     bassEnergy,
     bassPunch,
     overallEnergy,
+    vuLeft,
+    vuRight,
+    vuPeakLeft,
+    vuPeakRight,
     wavePoints: smoothedWave,
     envelopePoints: smoothedEnv,
   };
