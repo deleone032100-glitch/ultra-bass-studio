@@ -1,0 +1,471 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Disc3 } from 'lucide-react';
+import { StudioAudioEngine } from './audio/audioEngine';
+import { analyzeBassAtTime, EMPTY_METRICS } from './audio/bassAnalyzer';
+import { ControlsPanel } from './components/ControlsPanel';
+import { PreviewPanel } from './components/PreviewPanel';
+import {
+  detectExportCapabilities,
+  downloadVideoBlob,
+  ExportCapabilities,
+  ExportResult,
+  exportUltraBassVideo,
+  shareOrSaveVideo,
+} from './exporter/mp4Exporter';
+import { renderUltraBassFrame } from './renderer/canvasRenderer';
+import {
+  DEFAULT_STUDIO_CONFIG,
+  ExportEnginePreference,
+  StudioConfig,
+} from './types/studio';
+
+const PREVIEW_FPS = 30;
+
+function loadImageFromUrl(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = (e) => reject(e);
+    img.src = url;
+  });
+}
+
+export default function App() {
+  const [config, setConfig] = useState<StudioConfig>(DEFAULT_STUDIO_CONFIG);
+  const configRef = useRef<StudioConfig>(config);
+  configRef.current = config;
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const audioEngineRef = useRef<StudioAudioEngine | null>(null);
+  if (!audioEngineRef.current) {
+    audioEngineRef.current = new StudioAudioEngine();
+  }
+
+  const bgImgRef = useRef<HTMLImageElement | null>(null);
+  const logoImgRef = useRef<HTMLImageElement | null>(null);
+  const audioBufferRef = useRef<AudioBuffer | null>(null);
+  const bgObjectUrlRef = useRef<string | null>(null);
+  const logoObjectUrlRef = useRef<string | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+
+  const [bgFileName, setBgFileName] = useState('troka.jpg (muestra)');
+  const [logoFileName, setLogoFileName] = useState('marca_personal.png (muestra)');
+  const [audioFileName, setAudioFileName] = useState('audio1.mp3 (muestra)');
+  const [hasLogo, setHasLogo] = useState(true);
+  const [hasAudio, setHasAudio] = useState(false);
+  const [audioLoading, setAudioLoading] = useState(true);
+  const [audioTotalDuration, setAudioTotalDuration] = useState(60);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [clipTime, setClipTime] = useState(0);
+  const [bassLevel, setBassLevel] = useState(0);
+  const [assetVersion, setAssetVersion] = useState(0);
+
+  const [capabilities, setCapabilities] = useState<ExportCapabilities | null>(null);
+  const [enginePreference, setEnginePreference] = useState<ExportEnginePreference>('auto');
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState(0);
+  const [exportStatus, setExportStatus] = useState('');
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportResult, setExportResult] = useState<ExportResult | null>(null);
+
+  // Detect browser export capabilities on mount
+  useEffect(() => {
+    void detectExportCapabilities().then(setCapabilities);
+  }, []);
+
+  // Load default demo assets (troka.jpg, marca_personal.png, audio1.mp3) on startup
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadDefaults = async () => {
+      try {
+        const [bg, logo] = await Promise.all([
+          loadImageFromUrl('/assets/troka.jpg').catch(() => null),
+          loadImageFromUrl('/assets/marca_personal.png').catch(() => null),
+        ]);
+        if (cancelled) return;
+        bgImgRef.current = bg;
+        logoImgRef.current = logo;
+        setHasLogo(Boolean(logo));
+        setAssetVersion((v) => v + 1);
+      } catch {
+        // Ignore missing optional demo images
+      }
+
+      try {
+        setAudioLoading(true);
+        const resp = await fetch('/assets/audio1.mp3');
+        if (!resp.ok) throw new Error('Audio de muestra no disponible');
+        const arrBuf = await resp.arrayBuffer();
+        if (cancelled) return;
+        const decoded = await audioEngineRef.current!.decodeArrayBuffer(arrBuf);
+        if (cancelled) return;
+        audioBufferRef.current = decoded;
+        setAudioTotalDuration(decoded.duration);
+        setHasAudio(true);
+        setAssetVersion((v) => v + 1);
+      } catch {
+        if (!cancelled) {
+          setAudioFileName('Sube tu canción MP3/WAV');
+          setHasAudio(false);
+        }
+      } finally {
+        if (!cancelled) setAudioLoading(false);
+      }
+    };
+
+    void loadDefaults();
+
+    return () => {
+      cancelled = true;
+      audioEngineRef.current?.dispose();
+      if (bgObjectUrlRef.current) URL.revokeObjectURL(bgObjectUrlRef.current);
+      if (logoObjectUrlRef.current) URL.revokeObjectURL(logoObjectUrlRef.current);
+    };
+  }, []);
+
+  // Keep AudioEngine clip window synced with config
+  useEffect(() => {
+    audioEngineRef.current?.setClipWindow(
+      config.audioStartOffsetSeconds,
+      config.clipDurationSeconds
+    );
+  }, [config.audioStartOffsetSeconds, config.clipDurationSeconds]);
+
+  // Draw a single frame cleanly
+  const drawFrameAt = useCallback((currentClipSec: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const cfg = configRef.current;
+    const buf = audioBufferRef.current;
+    const absTime = cfg.audioStartOffsetSeconds + currentClipSec;
+
+    const metrics = buf
+      ? analyzeBassAtTime(buf, absTime, PREVIEW_FPS, {
+          sensitivity: cfg.sensitivity,
+          smoothing: cfg.smoothing,
+          bassFocus: cfg.bassFocus,
+          bassThreshold: cfg.bassThreshold,
+        })
+      : EMPTY_METRICS;
+
+    renderUltraBassFrame({
+      ctx,
+      config: cfg,
+      metrics,
+      backgroundImg: bgImgRef.current,
+      logoImg: logoImgRef.current,
+      clipTimeSec: currentClipSec,
+      clipDurationSec: cfg.clipDurationSeconds,
+      fps: PREVIEW_FPS,
+    });
+
+    setBassLevel(Math.min(1, metrics.bassEnergy));
+  }, []);
+
+  // Real-time 60fps animation loop while playing
+  useEffect(() => {
+    if (!isPlaying) {
+      drawFrameAt(clipTime);
+      return;
+    }
+
+    let rafId = 0;
+    const tick = () => {
+      const engine = audioEngineRef.current;
+      if (!engine || !engine.getIsPlaying()) {
+        setIsPlaying(false);
+        return;
+      }
+      const t = engine.getCurrentClipTime();
+      setClipTime(t);
+      drawFrameAt(t);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying, drawFrameAt, clipTime]);
+
+  // Immediately re-render canvas when paused and user tweaks any slider or asset
+  useEffect(() => {
+    if (!isPlaying) {
+      drawFrameAt(clipTime);
+    }
+  }, [config, assetVersion, clipTime, isPlaying, drawFrameAt]);
+
+  // Ensure fonts trigger a clean redraw once loaded
+  useEffect(() => {
+    if (document.fonts && document.fonts.ready) {
+      void document.fonts.ready.then(() => {
+        drawFrameAt(audioEngineRef.current?.getCurrentClipTime() ?? 0);
+      });
+    }
+  }, [drawFrameAt]);
+
+  const handleUpdateConfig = useCallback(
+    <K extends keyof StudioConfig>(key: K, value: StudioConfig[K]) => {
+      setConfig((prev) => ({ ...prev, [key]: value }));
+    },
+    []
+  );
+
+  const handleTogglePlay = useCallback(() => {
+    const engine = audioEngineRef.current;
+    if (!engine || !audioBufferRef.current || isExporting) return;
+
+    // Must unlock AudioContext synchronously inside click/tap for iPad Safari
+    engine.getOrCreateContext();
+
+    if (engine.getIsPlaying()) {
+      const pausedAt = engine.pause();
+      setClipTime(pausedAt);
+      setIsPlaying(false);
+    } else {
+      const cfg = configRef.current;
+      engine.play(cfg.audioStartOffsetSeconds, cfg.clipDurationSeconds, undefined, () => {
+        setIsPlaying(false);
+        setClipTime(0);
+      });
+      setIsPlaying(true);
+    }
+  }, [isExporting]);
+
+  const handleRestart = useCallback(() => {
+    const engine = audioEngineRef.current;
+    if (!engine) return;
+    engine.seek(0);
+    setClipTime(0);
+    if (!engine.getIsPlaying()) {
+      drawFrameAt(0);
+    }
+  }, [drawFrameAt]);
+
+  const handleSeek = useCallback(
+    (sec: number) => {
+      const engine = audioEngineRef.current;
+      if (!engine) return;
+      engine.seek(sec);
+      setClipTime(sec);
+      if (!engine.getIsPlaying()) {
+        drawFrameAt(sec);
+      }
+    },
+    [drawFrameAt]
+  );
+
+  const handleSelectBackgroundFile = useCallback(async (file: File) => {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await loadImageFromUrl(url);
+      if (bgObjectUrlRef.current) URL.revokeObjectURL(bgObjectUrlRef.current);
+      bgObjectUrlRef.current = url;
+      bgImgRef.current = img;
+      setBgFileName(file.name);
+      setAssetVersion((v) => v + 1);
+    } catch {
+      URL.revokeObjectURL(url);
+    }
+  }, []);
+
+  const handleSelectLogoFile = useCallback(async (file: File) => {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await loadImageFromUrl(url);
+      if (logoObjectUrlRef.current) URL.revokeObjectURL(logoObjectUrlRef.current);
+      logoObjectUrlRef.current = url;
+      logoImgRef.current = img;
+      setLogoFileName(file.name);
+      setHasLogo(true);
+      setConfig((prev) =>
+        prev.centerMode === 'none' || prev.centerMode === 'text'
+          ? { ...prev, centerMode: 'logo' }
+          : prev
+      );
+      setAssetVersion((v) => v + 1);
+    } catch {
+      URL.revokeObjectURL(url);
+    }
+  }, []);
+
+  const handleClearLogo = useCallback(() => {
+    if (logoObjectUrlRef.current) {
+      URL.revokeObjectURL(logoObjectUrlRef.current);
+      logoObjectUrlRef.current = null;
+    }
+    logoImgRef.current = null;
+    setHasLogo(false);
+    setLogoFileName('Sin logo');
+    setAssetVersion((v) => v + 1);
+  }, []);
+
+  const handleSelectAudioFile = useCallback(async (file: File) => {
+    const engine = audioEngineRef.current;
+    if (!engine) return;
+    engine.getOrCreateContext();
+    setAudioLoading(true);
+    setIsPlaying(false);
+    setExportResult(null);
+    setExportError(null);
+    try {
+      const arrBuf = await file.arrayBuffer();
+      const decoded = await engine.decodeArrayBuffer(arrBuf);
+      audioBufferRef.current = decoded;
+      setAudioFileName(file.name);
+      setAudioTotalDuration(decoded.duration);
+      setHasAudio(true);
+      setClipTime(0);
+      setConfig((prev) => ({
+        ...prev,
+        audioStartOffsetSeconds:
+          prev.audioStartOffsetSeconds >= decoded.duration - 2
+            ? 0
+            : prev.audioStartOffsetSeconds,
+      }));
+      setAssetVersion((v) => v + 1);
+    } catch {
+      setExportError('No se pudo leer este archivo de audio. Usa un MP3, WAV o M4A válido.');
+    } finally {
+      setAudioLoading(false);
+    }
+  }, []);
+
+  const handleStartExport = useCallback(async () => {
+    const engine = audioEngineRef.current;
+    const buffer = audioBufferRef.current;
+    if (!engine || !buffer) return;
+
+    // Unlock AudioContext immediately on user tap (required by iPad Safari)
+    const audioCtx = engine.getOrCreateContext();
+    engine.pause();
+    setIsPlaying(false);
+    setExportError(null);
+    setExportResult(null);
+    setIsExporting(true);
+    setExportProgress(0.01);
+    setExportStatus('Preparando exportación MP4...');
+
+    const abortController = new AbortController();
+    exportAbortRef.current = abortController;
+
+    try {
+      const result = await exportUltraBassVideo({
+        config: configRef.current,
+        audioBuffer: buffer,
+        audioContext: audioCtx,
+        backgroundImg: bgImgRef.current,
+        logoImg: logoImgRef.current,
+        fps: 30,
+        enginePreference,
+        signal: abortController.signal,
+        onProgress: (p, text) => {
+          setExportProgress(p);
+          setExportStatus(text);
+        },
+      });
+      setExportResult(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error inesperado al exportar el video.';
+      if (!abortController.signal.aborted) {
+        setExportError(msg);
+      }
+    } finally {
+      setIsExporting(false);
+      exportAbortRef.current = null;
+    }
+  }, [enginePreference]);
+
+  const handleCancelExport = useCallback(() => {
+    exportAbortRef.current?.abort();
+  }, []);
+
+  const handleShareResult = useCallback(async () => {
+    if (!exportResult) return;
+    await shareOrSaveVideo(exportResult.blob, exportResult.filename, exportResult.mimeType);
+  }, [exportResult]);
+
+  const handleDownloadResult = useCallback(() => {
+    if (!exportResult) return;
+    downloadVideoBlob(exportResult.blob, exportResult.filename);
+  }, [exportResult]);
+
+  const handleResetDefaults = useCallback(() => {
+    setConfig(DEFAULT_STUDIO_CONFIG);
+  }, []);
+
+  return (
+    <div className="safe-pb flex min-h-screen flex-col bg-[#070a12] text-slate-100 lg:h-screen lg:overflow-hidden">
+      {/* Compact Header */}
+      <header className="flex items-center justify-between border-b border-slate-800/80 bg-slate-950/80 px-4 py-3 backdrop-blur-md sm:px-6">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400 ring-1 ring-sky-400/40">
+            <Disc3 className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-sm font-black tracking-wide text-white sm:text-base">
+              ULTRA BASS STUDIO
+            </h1>
+            <p className="text-[11px] text-slate-400">
+              Editor 9:16 • 100% en tu iPad (Canvas + Web Audio)
+            </p>
+          </div>
+        </div>
+        <span className="hidden rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-300 sm:inline-flex">
+          Listo para Safari iPadOS
+        </span>
+      </header>
+
+      {/* Main Responsive Layout: 2 columns in iPad landscape (lg+), stacked in portrait */}
+      <main className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-4 p-3 sm:p-4 lg:grid-cols-12 lg:overflow-hidden">
+        <div className="lg:col-span-5 lg:h-full lg:overflow-hidden">
+          <PreviewPanel
+            canvasRef={canvasRef}
+            isPlaying={isPlaying}
+            hasAudio={hasAudio}
+            audioLoading={audioLoading}
+            clipTime={clipTime}
+            clipDuration={config.clipDurationSeconds}
+            bassLevel={bassLevel}
+            isExporting={isExporting}
+            exportProgress={exportProgress}
+            exportStatus={exportStatus}
+            exportError={exportError}
+            exportResult={exportResult}
+            capabilities={capabilities}
+            onTogglePlay={handleTogglePlay}
+            onRestart={handleRestart}
+            onSeek={handleSeek}
+            onStartExport={handleStartExport}
+            onCancelExport={handleCancelExport}
+            onShareResult={handleShareResult}
+            onDownloadResult={handleDownloadResult}
+          />
+        </div>
+
+        <div className="lg:col-span-7 lg:h-full lg:overflow-hidden">
+          <ControlsPanel
+            config={config}
+            bgFileName={bgFileName}
+            audioFileName={audioFileName}
+            logoFileName={logoFileName}
+            hasLogo={hasLogo}
+            audioTotalDuration={audioTotalDuration}
+            enginePreference={enginePreference}
+            onUpdateConfig={handleUpdateConfig}
+            onSelectBackgroundFile={handleSelectBackgroundFile}
+            onSelectAudioFile={handleSelectAudioFile}
+            onSelectLogoFile={handleSelectLogoFile}
+            onClearLogo={handleClearLogo}
+            onChangeEnginePreference={setEnginePreference}
+            onResetDefaults={handleResetDefaults}
+          />
+        </div>
+      </main>
+    </div>
+  );
+}

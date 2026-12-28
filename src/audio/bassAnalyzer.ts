@@ -1,0 +1,351 @@
+import { computeMagnitudeSpectrum } from './fft';
+
+export interface BassFrameMetrics {
+  bassEnergy: number;
+  bassPunch: number;
+  overallEnergy: number;
+  wavePoints: number[];
+  envelopePoints: number[];
+}
+
+export interface BassAnalysisConfig {
+  sensitivity: number;
+  smoothing: number;
+  bassFocus: number;
+  bassThreshold: number;
+  pointCount?: number;
+}
+
+const FFT_SIZE = 1024;
+const SPECTRUM_BINS = 64;
+const trackGainCache = new WeakMap<AudioBuffer, number>();
+const monoCache = new WeakMap<AudioBuffer, Float32Array>();
+
+/**
+ * Returns a cached mono mixdown of an AudioBuffer for fast frame analysis.
+ */
+function getMonoChannel(buffer: AudioBuffer): Float32Array {
+  const cached = monoCache.get(buffer);
+  if (cached) return cached;
+
+  const left = buffer.getChannelData(0);
+  if (buffer.numberOfChannels === 1) {
+    monoCache.set(buffer, left);
+    return left;
+  }
+
+  const right = buffer.getChannelData(1);
+  const mono = new Float32Array(left.length);
+  for (let i = 0; i < left.length; i++) {
+    mono[i] = (left[i] + right[i]) * 0.5;
+  }
+  monoCache.set(buffer, mono);
+  return mono;
+}
+
+/**
+ * Computes track-level RMS auto-gain once per AudioBuffer so quiet MP3 rips (-22 dB)
+ * and loud mastered tracks (-6 dB) produce equally punchy Ultra Bass visuals.
+ */
+function getAutoTrackGain(buffer: AudioBuffer): number {
+  const cached = trackGainCache.get(buffer);
+  if (cached !== undefined) return cached;
+
+  const ch = getMonoChannel(buffer);
+  if (ch.length === 0) return 1;
+
+  const step = Math.max(1, Math.floor(ch.length / 4000));
+  let sumSq = 0;
+  let count = 0;
+  for (let i = 0; i < ch.length; i += step) {
+    const v = ch[i];
+    sumSq += v * v;
+    count++;
+  }
+  const rms = Math.sqrt(sumSq / Math.max(1, count));
+  const gain = rms > 0.004 ? Math.min(3.8, Math.max(0.8, 0.24 / rms)) : 1;
+  trackGainCache.set(buffer, gain);
+  return gain;
+}
+
+/**
+ * Extracts a 2-pole low-pass filtered PCM waveform + 160 Hz sub-bass RMS for an exact timestamp.
+ */
+function extractBassWindow(
+  mono: Float32Array,
+  sampleRate: number,
+  timeSec: number,
+  fps: number,
+  pointCount: number,
+  bassFocus: number,
+  autoGain: number
+): { samples: number[]; bassRms: number; fullRms: number; fftInput: Float32Array } {
+  const fftInput = new Float32Array(FFT_SIZE);
+  if (mono.length === 0) {
+    return {
+      samples: new Array<number>(pointCount).fill(0),
+      bassRms: 0,
+      fullRms: 0,
+      fftInput,
+    };
+  }
+
+  const startSample = Math.max(0, Math.floor(timeSec * sampleRate));
+  const windowSec = Math.max(0.045, 1.4 / fps);
+  const windowSamples = Math.max(pointCount * 2, Math.floor(windowSec * sampleRate));
+  const preRoll = Math.min(startSample, 600);
+  const readStart = startSample - preRoll;
+  const endSample = Math.min(mono.length, startSample + windowSamples);
+  const actualLen = endSample - startSample;
+
+  // Fill FFT input centered around startSample
+  for (let i = 0; i < FFT_SIZE; i++) {
+    const idx = startSample + i;
+    fftInput[i] = idx < mono.length ? mono[idx] * autoGain : 0;
+  }
+
+  if (actualLen <= 1) {
+    return {
+      samples: new Array<number>(pointCount).fill(0),
+      bassRms: 0,
+      fullRms: 0,
+      fftInput,
+    };
+  }
+
+  // 2-pole low-pass cutoff: bassFocus=1 -> 150 Hz (pure bass/kick), bassFocus=0 -> 4500 Hz
+  const cutoffHz = 150 + Math.pow(1 - bassFocus, 2.2) * 4350;
+  const rc = 1 / (2 * Math.PI * cutoffHz);
+  const dt = 1 / sampleRate;
+  const alpha = dt / (rc + dt);
+
+  // Dedicated 160 Hz sub-bass detector filter
+  const subRc = 1 / (2 * Math.PI * 160);
+  const subAlpha = dt / (subRc + dt);
+
+  let lp1 = 0;
+  let lp2 = 0;
+  let sub1 = 0;
+  let sub2 = 0;
+
+  for (let i = readStart; i < startSample; i++) {
+    const s = (mono[i] ?? 0) * autoGain;
+    lp1 += alpha * (s - lp1);
+    lp2 += alpha * (lp1 - lp2);
+    sub1 += subAlpha * (s - sub1);
+    sub2 += subAlpha * (sub1 - sub2);
+  }
+
+  const out = new Array<number>(pointCount).fill(0);
+  const stride = actualLen / pointCount;
+  let nextBucket = 0;
+  let subSq = 0;
+  let fullSq = 0;
+
+  for (let i = 0; i < actualLen; i++) {
+    const s = (mono[startSample + i] ?? 0) * autoGain;
+    lp1 += alpha * (s - lp1);
+    lp2 += alpha * (lp1 - lp2);
+    sub1 += subAlpha * (s - sub1);
+    sub2 += subAlpha * (sub1 - sub2);
+
+    subSq += sub2 * sub2;
+    fullSq += s * s;
+
+    const bucket = Math.floor(i / stride);
+    if (bucket >= nextBucket && bucket < pointCount) {
+      out[bucket] = lp2;
+      nextBucket = bucket + 1;
+    }
+  }
+
+  return {
+    samples: out,
+    bassRms: Math.sqrt(subSq / actualLen),
+    fullRms: Math.sqrt(fullSq / actualLen),
+    fftInput,
+  };
+}
+
+function perceptualBin(val: number): number {
+  if (val <= 0.0003) return 0;
+  const db = 20 * Math.log10(val);
+  return Math.max(0, Math.min(1.3, (db + 46) / 42));
+}
+
+export const EMPTY_METRICS: BassFrameMetrics = {
+  bassEnergy: 0,
+  bassPunch: 0,
+  overallEnergy: 0,
+  wavePoints: new Array(96).fill(0),
+  envelopePoints: new Array(96).fill(0),
+};
+
+/**
+ * Deterministic bass-focused audio analyzer for any timestamp in an AudioBuffer.
+ * Produces identical visuals during live preview, scrubbing, and MP4 export.
+ */
+export function analyzeBassAtTime(
+  audioBuffer: AudioBuffer | null,
+  timeSec: number,
+  fps: number,
+  config: BassAnalysisConfig
+): BassFrameMetrics {
+  const { sensitivity, smoothing, bassFocus, bassThreshold, pointCount = 96 } = config;
+  if (!audioBuffer || audioBuffer.length === 0) {
+    return {
+      bassEnergy: 0,
+      bassPunch: 0,
+      overallEnergy: 0,
+      wavePoints: new Array(pointCount).fill(0),
+      envelopePoints: new Array(pointCount).fill(0),
+    };
+  }
+
+  const mono = getMonoChannel(audioBuffer);
+  const sampleRate = audioBuffer.sampleRate;
+  const autoGain = getAutoTrackGain(audioBuffer);
+  const clampedTime = Math.max(0, Math.min(audioBuffer.duration, timeSec));
+
+  // Temporal smoothing across recent frames
+  const historyFrames = smoothing <= 0.05 ? 1 : Math.min(6, Math.max(2, Math.round(smoothing * 6)));
+  const accumSpectrum = new Float32Array(SPECTRUM_BINS);
+  let accumBassRms = 0;
+  let accumFullRms = 0;
+  let totalWeight = 0;
+  let currentSamples: number[] = new Array<number>(pointCount).fill(0);
+  let prevSamples: number[] = new Array<number>(pointCount).fill(0);
+
+  for (let offset = 0; offset < historyFrames; offset++) {
+    const sampleTime = Math.max(0, clampedTime - offset / fps);
+    const weight = offset === 0 ? 1 : Math.pow(Math.max(0.2, smoothing), offset);
+
+    const win = extractBassWindow(
+      mono,
+      sampleRate,
+      sampleTime,
+      fps,
+      pointCount,
+      bassFocus,
+      autoGain
+    );
+
+    const rawSpec = computeMagnitudeSpectrum(win.fftInput, SPECTRUM_BINS);
+    for (let i = 0; i < SPECTRUM_BINS; i++) {
+      accumSpectrum[i] += rawSpec[i] * weight;
+    }
+
+    if (offset === 0) currentSamples = win.samples;
+    if (offset === 1) prevSamples = win.samples;
+    accumBassRms += win.bassRms * weight;
+    accumFullRms += win.fullRms * weight;
+    totalWeight += weight;
+  }
+
+  const spectrum = new Array<number>(SPECTRUM_BINS);
+  for (let i = 0; i < SPECTRUM_BINS; i++) {
+    spectrum[i] = perceptualBin(accumSpectrum[i] / totalWeight);
+  }
+
+  const smoothedBassRms = accumBassRms / totalWeight;
+  const smoothedFullRms = accumFullRms / totalWeight;
+
+  const avgSlice = (start: number, end: number) => {
+    let sum = 0;
+    for (let i = start; i < end; i++) sum += spectrum[i];
+    return sum / Math.max(1, end - start);
+  };
+
+  const fftSub = avgSlice(0, 4);
+  const fftMidBass = avgSlice(4, 10);
+  const fftFull = avgSlice(0, 28);
+
+  const pcmBassNorm = Math.min(1.5, smoothedBassRms * 3.4);
+  const pcmFullNorm = Math.min(1.5, smoothedFullRms * 2.7);
+
+  const combinedBass =
+    (pcmBassNorm * 0.64 + (fftSub * 0.65 + fftMidBass * 0.35) * 0.36) * (sensitivity / 1.4);
+  const combinedFull = (pcmFullNorm * 0.5 + fftFull * 0.5) * (sensitivity / 1.4);
+
+  const effectiveEnergy = combinedBass * bassFocus + combinedFull * (1 - bassFocus);
+  const bassEnergy = Math.min(1.75, Math.max(0, effectiveEnergy));
+  const overallEnergy = Math.min(1.75, Math.max(0, combinedFull));
+
+  const clampedBass = Math.min(1, bassEnergy);
+  const bassPunch =
+    clampedBass > bassThreshold
+      ? Math.min(1, (clampedBass - bassThreshold) / Math.max(0.12, 1 - bassThreshold))
+      : 0;
+
+  const wavePoints: number[] = new Array(pointCount);
+  const envelopePoints: number[] = new Array(pointCount);
+  const maxBinIndex = Math.max(6, Math.round(SPECTRUM_BINS * (1 - bassFocus * 0.8)));
+
+  for (let i = 0; i < pointCount; i++) {
+    const t = i / (pointCount - 1);
+    const edgeTaper = Math.pow(Math.sin(t * Math.PI), 0.72);
+
+    const wingCoord = t < 0.5 ? t * 2 : (1 - t) * 2;
+    const wingPeak = Math.pow(Math.sin(wingCoord * Math.PI), 0.7);
+    const binFloat = Math.abs(wingCoord - 0.5) * 2 * (maxBinIndex - 1);
+    const binLow = Math.floor(binFloat);
+    const binHigh = Math.min(SPECTRUM_BINS - 1, binLow + 1);
+    const frac = binFloat - binLow;
+    const freqVal = spectrum[binLow] * (1 - frac) + spectrum[binHigh] * frac;
+
+    const rawPcm =
+      historyFrames > 1
+        ? currentSamples[i] * (1 - smoothing * 0.35) + prevSamples[i] * (smoothing * 0.35)
+        : currentSamples[i];
+
+    const lobeProfile =
+      0.38 +
+      0.62 * wingPeak * (0.72 + 0.28 * Math.sin(t * Math.PI * 10 + clampedTime * 5.2)) +
+      0.22 * Math.abs(Math.sin(t * Math.PI * 6 - clampedTime * 7.5));
+
+    const harmonicOsc =
+      Math.sin(t * Math.PI * 8 + clampedTime * 13.5) * 0.5 +
+      Math.sin(t * Math.PI * 14 - clampedTime * 9.0) * 0.3 +
+      Math.cos(t * Math.PI * 4 + clampedTime * 6.0) * 0.2;
+
+    const bassWave =
+      harmonicOsc * (bassEnergy * 0.82 + freqVal * (sensitivity / 2.0) * 0.45) * lobeProfile;
+    const directWave = rawPcm * sensitivity * 1.75;
+
+    const combinedWave =
+      (bassWave * (0.48 + bassFocus * 0.36) + directWave * (0.72 - bassFocus * 0.22)) * edgeTaper;
+
+    wavePoints[i] = Math.tanh(combinedWave * 1.35);
+
+    const envEnergy =
+      (bassEnergy * 0.84 + freqVal * (sensitivity / 1.75) * 0.46 + Math.abs(rawPcm) * sensitivity * 0.5) *
+      lobeProfile *
+      edgeTaper;
+    envelopePoints[i] = Math.min(1.45, Math.max(0, envEnergy));
+  }
+
+  // Spatial smoothing pass
+  const smoothPasses = smoothing > 0.25 ? 2 : 1;
+  let smoothedWave = wavePoints;
+  let smoothedEnv = envelopePoints;
+  for (let p = 0; p < smoothPasses; p++) {
+    const nextW = new Array<number>(pointCount);
+    const nextE = new Array<number>(pointCount);
+    for (let i = 0; i < pointCount; i++) {
+      const prev = Math.max(0, i - 1);
+      const next = Math.min(pointCount - 1, i + 1);
+      nextW[i] = smoothedWave[prev] * 0.22 + smoothedWave[i] * 0.56 + smoothedWave[next] * 0.22;
+      nextE[i] = smoothedEnv[prev] * 0.22 + smoothedEnv[i] * 0.56 + smoothedEnv[next] * 0.22;
+    }
+    smoothedWave = nextW;
+    smoothedEnv = nextE;
+  }
+
+  return {
+    bassEnergy,
+    bassPunch,
+    overallEnergy,
+    wavePoints: smoothedWave,
+    envelopePoints: smoothedEnv,
+  };
+}

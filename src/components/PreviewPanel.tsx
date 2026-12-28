@@ -1,0 +1,257 @@
+import React from 'react';
+import {
+  Download,
+  Film,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  Share,
+  XCircle,
+} from 'lucide-react';
+import { VIDEO_HEIGHT, VIDEO_WIDTH } from '../renderer/canvasRenderer';
+import { ExportCapabilities, ExportResult } from '../exporter/mp4Exporter';
+
+interface PreviewPanelProps {
+  canvasRef: React.RefObject<HTMLCanvasElement>;
+  isPlaying: boolean;
+  hasAudio: boolean;
+  audioLoading: boolean;
+  clipTime: number;
+  clipDuration: number;
+  bassLevel: number;
+  isExporting: boolean;
+  exportProgress: number;
+  exportStatus: string;
+  exportError: string | null;
+  exportResult: ExportResult | null;
+  capabilities: ExportCapabilities | null;
+  onTogglePlay: () => void;
+  onRestart: () => void;
+  onSeek: (sec: number) => void;
+  onStartExport: () => void;
+  onCancelExport: () => void;
+  onShareResult: () => void;
+  onDownloadResult: () => void;
+}
+
+function formatClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+export const PreviewPanel: React.FC<PreviewPanelProps> = ({
+  canvasRef,
+  isPlaying,
+  hasAudio,
+  audioLoading,
+  clipTime,
+  clipDuration,
+  bassLevel,
+  isExporting,
+  exportProgress,
+  exportStatus,
+  exportError,
+  exportResult,
+  capabilities,
+  onTogglePlay,
+  onRestart,
+  onSeek,
+  onStartExport,
+  onCancelExport,
+  onShareResult,
+  onDownloadResult,
+}) => {
+  return (
+    <section className="flex flex-col items-center justify-between gap-4 rounded-3xl border border-slate-800/90 bg-slate-900/60 p-4 shadow-2xl backdrop-blur-md lg:h-full">
+      {/* Top status bar */}
+      <div className="flex w-full items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1 text-xs font-bold tracking-wider text-sky-300">
+            9:16 • 1080×1920
+          </span>
+          {audioLoading ? (
+            <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+              Cargando audio...
+            </span>
+          ) : null}
+        </div>
+
+        {/* Live Sub-Bass Meter */}
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            Bajos
+          </span>
+          <div className="h-2.5 w-20 overflow-hidden rounded-full bg-slate-800">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-sky-400 via-cyan-300 to-white transition-[width] duration-75"
+              style={{ width: `${Math.min(100, Math.round(bassLevel * 100))}%` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* 9:16 Live Preview Canvas Container */}
+      <div className="relative flex min-h-0 w-full flex-1 items-center justify-center py-0.5">
+        <div className="relative aspect-[9/16] h-[52vh] max-h-full max-w-full overflow-hidden rounded-[24px] border-2 border-slate-700/80 bg-black shadow-[0_0_40px_rgba(0,0,0,0.75)] lg:h-full">
+          <canvas
+            ref={canvasRef}
+            width={VIDEO_WIDTH}
+            height={VIDEO_HEIGHT}
+            onClick={onTogglePlay}
+            className="h-full w-full cursor-pointer object-contain"
+          />
+          {!isPlaying && !isExporting && (
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              disabled={!hasAudio || audioLoading}
+              aria-label="Reproducir vista previa"
+              className="absolute inset-0 flex items-center justify-center bg-black/15 transition hover:bg-black/25 active:scale-95 disabled:opacity-40"
+            >
+              <span className="flex h-16 w-16 items-center justify-center rounded-full border border-white/40 bg-slate-950/75 text-white shadow-[0_0_25px_rgba(56,189,248,0.5)] backdrop-blur-md">
+                <Play className="ml-1 h-8 w-8 fill-white" />
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Playback Controls & Scrubber */}
+      <div className="w-full space-y-3">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            disabled={!hasAudio || audioLoading || isExporting}
+            className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl bg-sky-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-lg shadow-sky-500/25 transition active:scale-[0.98] disabled:opacity-40"
+          >
+            {isPlaying ? (
+              <>
+                <Pause className="h-5 w-5 fill-slate-950" />
+                Pausar
+              </>
+            ) : (
+              <>
+                <Play className="h-5 w-5 fill-slate-950" />
+                Reproducir
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onRestart}
+            disabled={!hasAudio || isExporting}
+            aria-label="Reiniciar al inicio del clip"
+            className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-2xl border border-slate-700 bg-slate-800/80 text-slate-200 transition active:scale-95 disabled:opacity-40"
+          >
+            <RotateCcw className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Timeline scrubber */}
+        <div className="space-y-1">
+          <input
+            type="range"
+            className="studio-slider"
+            min={0}
+            max={Math.max(1, clipDuration)}
+            step={0.05}
+            value={Math.min(clipDuration, clipTime)}
+            disabled={!hasAudio || isExporting}
+            onChange={(e) => onSeek(parseFloat(e.target.value))}
+          />
+          <div className="flex justify-between font-mono text-xs font-bold text-slate-400">
+            <span>{formatClock(clipTime)}</span>
+            <span className="text-sky-300">Restante: {formatClock(Math.ceil(Math.max(0, clipDuration - clipTime)))}</span>
+            <span>{formatClock(clipDuration)}</span>
+          </div>
+        </div>
+
+        {/* Export Section */}
+        <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-950/75 p-3">
+          {!isExporting ? (
+            <button
+              type="button"
+              onClick={onStartExport}
+              disabled={!hasAudio || audioLoading}
+              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 to-cyan-300 px-4 py-3 text-sm font-black uppercase tracking-wide text-slate-950 shadow-lg shadow-sky-500/20 transition active:scale-[0.98] disabled:opacity-40"
+            >
+              <Film className="h-5 w-5" />
+              Exportar Video MP4 ({clipDuration}s)
+            </button>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sky-300">
+                <span className="flex items-center gap-1.5 truncate">
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                  {exportStatus}
+                </span>
+                <span className="font-mono font-bold">{Math.round(exportProgress * 100)}%</span>
+              </div>
+              <div className="h-3 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-sky-400 to-white transition-[width] duration-150"
+                  style={{ width: `${Math.max(3, Math.round(exportProgress * 100))}%` }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={onCancelExport}
+                className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs font-bold text-rose-300 active:scale-95"
+              >
+                <XCircle className="h-4 w-4" />
+                Cancelar exportación
+              </button>
+            </div>
+          )}
+
+          {exportError ? (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
+              {exportError}
+            </div>
+          ) : null}
+
+          {exportResult && !isExporting ? (
+            <div className="space-y-2 rounded-xl border border-emerald-500/40 bg-emerald-950/35 p-2.5">
+              <div className="flex items-center justify-between text-xs font-bold text-emerald-300">
+                <span>MP4 listo con audio sincronizado</span>
+                <span className="font-mono">
+                  {(exportResult.blob.size / (1024 * 1024)).toFixed(1)} MB
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={onShareResult}
+                  className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-emerald-400 px-3 py-2 text-xs font-black text-slate-950 active:scale-95"
+                >
+                  <Share className="h-4 w-4" />
+                  Guardar en Fotos / Compartir
+                </button>
+                <button
+                  type="button"
+                  onClick={onDownloadResult}
+                  className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-slate-900 px-3 py-2 text-xs font-bold text-emerald-200 active:scale-95"
+                >
+                  <Download className="h-4 w-4" />
+                  Descargar a Archivos
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {capabilities ? (
+            <p className="text-center text-[11px] text-slate-400">
+              {capabilities.recommendedLabel}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+};
