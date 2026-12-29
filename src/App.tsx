@@ -18,6 +18,12 @@ import {
   ExportEnginePreference,
   StudioConfig,
 } from './types/studio';
+import {
+  deleteCustomPreset,
+  loadAllPresets,
+  saveCustomPreset,
+  StudioPreset,
+} from './utils/presets';
 
 const PREVIEW_FPS = 30;
 
@@ -35,6 +41,9 @@ export default function App() {
   const [config, setConfig] = useState<StudioConfig>(DEFAULT_STUDIO_CONFIG);
   const configRef = useRef<StudioConfig>(config);
   configRef.current = config;
+
+  const [presets, setPresets] = useState<StudioPreset[]>(() => loadAllPresets());
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('');
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const audioEngineRef = useRef<StudioAudioEngine | null>(null);
@@ -75,12 +84,10 @@ export default function App() {
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportResult, setExportResult] = useState<ExportResult | null>(null);
 
-  // Detect browser export capabilities on mount
   useEffect(() => {
     void detectExportCapabilities().then(setCapabilities);
   }, []);
 
-  // Load default demo assets (troka.jpg, marca_personal.png, audio1.mp3) on startup
   useEffect(() => {
     let cancelled = false;
 
@@ -132,7 +139,7 @@ export default function App() {
     };
   }, []);
 
-  // Keep AudioEngine clip window synced with config
+  // Keep AudioEngine clip window & real Bass Boost DSP synced with config
   useEffect(() => {
     audioEngineRef.current?.setClipWindow(
       config.audioStartOffsetSeconds,
@@ -140,7 +147,14 @@ export default function App() {
     );
   }, [config.audioStartOffsetSeconds, config.clipDurationSeconds]);
 
-  // Draw a single frame cleanly
+  useEffect(() => {
+    audioEngineRef.current?.setBassBoost({
+      enabled: config.bassBoostEnabled,
+      gainDb: config.bassBoostGainDb,
+      subPump: config.bassBoostSubPump,
+    });
+  }, [config.bassBoostEnabled, config.bassBoostGainDb, config.bassBoostSubPump]);
+
   const drawFrameAt = useCallback((currentClipSec: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -175,7 +189,6 @@ export default function App() {
     setBassLevel(Math.min(1, metrics.bassEnergy));
   }, []);
 
-  // Real-time 60fps animation loop while playing
   useEffect(() => {
     if (!isPlaying) {
       drawFrameAt(clipTime);
@@ -199,14 +212,12 @@ export default function App() {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, drawFrameAt, clipTime]);
 
-  // Immediately re-render canvas when paused and user tweaks any slider or asset
   useEffect(() => {
     if (!isPlaying) {
       drawFrameAt(clipTime);
     }
   }, [config, assetVersion, clipTime, isPlaying, drawFrameAt]);
 
-  // Ensure fonts trigger a clean redraw once loaded
   useEffect(() => {
     if (document.fonts && document.fonts.ready) {
       void document.fonts.ready.then(() => {
@@ -221,6 +232,45 @@ export default function App() {
     },
     []
   );
+
+  const handleMoveHeadlight = useCallback(
+    (side: 'left' | 'right', xPct: number, yPct: number) => {
+      setConfig((prev) =>
+        side === 'left'
+          ? { ...prev, headlightLeftX: xPct, headlightLeftY: yPct }
+          : { ...prev, headlightRightX: xPct, headlightRightY: yPct }
+      );
+    },
+    []
+  );
+
+  const handleSelectPreset = useCallback(
+    (id: string) => {
+      setSelectedPresetId(id);
+      if (!id) return;
+      const found = presets.find((p) => p.id === id);
+      if (found) {
+        setConfig({ ...DEFAULT_STUDIO_CONFIG, ...found.config });
+      }
+    },
+    [presets]
+  );
+
+  const handleSavePreset = useCallback(
+    (name: string) => {
+      const updated = saveCustomPreset(name, configRef.current);
+      setPresets(updated);
+      const newest = updated[updated.length - 1];
+      if (newest) setSelectedPresetId(newest.id);
+    },
+    []
+  );
+
+  const handleDeletePreset = useCallback((id: string) => {
+    const updated = deleteCustomPreset(id);
+    setPresets(updated);
+    setSelectedPresetId('');
+  }, []);
 
   const handleTogglePlay = useCallback(() => {
     const engine = audioEngineRef.current;
@@ -431,6 +481,7 @@ export default function App() {
 
   const handleResetDefaults = useCallback(() => {
     setConfig(DEFAULT_STUDIO_CONFIG);
+    setSelectedPresetId('');
   }, []);
 
   return (
@@ -446,7 +497,7 @@ export default function App() {
               ULTRA BASS STUDIO
             </h1>
             <p className="text-[11px] text-slate-400">
-              Editor 9:16 • 100% en tu iPad (Canvas + Web Audio)
+              Editor {config.videoFormat} • 100% en tu iPad (Canvas + Web Audio)
             </p>
           </div>
         </div>
@@ -460,6 +511,7 @@ export default function App() {
         <div className="lg:col-span-5 lg:h-full lg:overflow-hidden">
           <PreviewPanel
             canvasRef={canvasRef}
+            config={config}
             isPlaying={isPlaying}
             hasAudio={hasAudio}
             audioLoading={audioLoading}
@@ -475,6 +527,7 @@ export default function App() {
             onTogglePlay={handleTogglePlay}
             onRestart={handleRestart}
             onSeek={handleSeek}
+            onMoveHeadlight={handleMoveHeadlight}
             onStartExport={handleStartExport}
             onCancelExport={handleCancelExport}
             onShareResult={handleShareResult}
@@ -485,6 +538,8 @@ export default function App() {
         <div className="lg:col-span-7 lg:h-full lg:overflow-hidden">
           <ControlsPanel
             config={config}
+            presets={presets}
+            selectedPresetId={selectedPresetId}
             bgFileName={bgFileName}
             audioFileName={audioFileName}
             logoFileName={logoFileName}
@@ -495,6 +550,9 @@ export default function App() {
             audioTotalDuration={audioTotalDuration}
             enginePreference={enginePreference}
             onUpdateConfig={handleUpdateConfig}
+            onSelectPreset={handleSelectPreset}
+            onSavePreset={handleSavePreset}
+            onDeletePreset={handleDeletePreset}
             onSelectBackgroundFile={handleSelectBackgroundFile}
             onSelectAudioFile={handleSelectAudioFile}
             onSelectLogoFile={handleSelectLogoFile}

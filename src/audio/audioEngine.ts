@@ -1,17 +1,23 @@
+import { BassBoostNodes, BassBoostSettings, createBassBoostChain } from './bassBoostDsp';
+
 /**
- * Safari iPadOS-safe Web Audio playback manager.
- * Handles webkitAudioContext fallback, user-gesture unlock, ArrayBuffer decoding,
- * and precise clip-window (offset + duration) playback tracking.
+ * Safari iPadOS-safe Web Audio playback manager with live Bass Boost DSP chain.
  */
 export class StudioAudioEngine {
   private ctx: AudioContext | null = null;
   private source: AudioBufferSourceNode | null = null;
   private gainNode: GainNode | null = null;
+  private dspChain: BassBoostNodes | null = null;
+  private bassBoostSettings: BassBoostSettings = {
+    enabled: false,
+    gainDb: 6.5,
+    subPump: true,
+  };
   private buffer: AudioBuffer | null = null;
 
   private isPlaying = false;
   private playStartCtxTime = 0;
-  private playStartClipPos = 0; // 0..clipDuration
+  private playStartClipPos = 0;
   private clipOffsetSec = 0;
   private clipDurationSec = 15;
   private pausedClipPos = 0;
@@ -28,6 +34,8 @@ export class StudioAudioEngine {
       this.ctx = new AudioCtxCtor();
       this.gainNode = this.ctx.createGain();
       this.gainNode.gain.value = 1;
+      this.dspChain = createBassBoostChain(this.ctx, this.bassBoostSettings);
+      this.dspChain.output.connect(this.gainNode);
       this.gainNode.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
@@ -36,9 +44,13 @@ export class StudioAudioEngine {
     return this.ctx;
   }
 
+  public setBassBoost(settings: BassBoostSettings): void {
+    this.bassBoostSettings = { ...settings };
+    this.dspChain?.update(this.bassBoostSettings);
+  }
+
   public async decodeArrayBuffer(arrayBuffer: ArrayBuffer): Promise<AudioBuffer> {
     const ctx = this.getOrCreateContext();
-    // Clone buffer because decodeAudioData detaches the ArrayBuffer in Safari
     const copy = arrayBuffer.slice(0);
     const decoded = await new Promise<AudioBuffer>((resolve, reject) => {
       const maybePromise = ctx.decodeAudioData(copy, resolve, reject);
@@ -97,7 +109,11 @@ export class StudioAudioEngine {
 
     const src = ctx.createBufferSource();
     src.buffer = this.buffer;
-    src.connect(this.gainNode!);
+    if (this.dspChain) {
+      src.connect(this.dspChain.input);
+    } else {
+      src.connect(this.gainNode!);
+    }
 
     this.onEndedCallback = onEnded ?? null;
     this.playStartCtxTime = ctx.currentTime;
@@ -111,7 +127,6 @@ export class StudioAudioEngine {
     }
 
     src.onended = () => {
-      // Only handle natural end if this is still the active source
       if (this.source !== src) return;
       const elapsed = this.getCurrentClipTime();
       if (elapsed >= this.clipDurationSec - 0.12 || remainingFile <= remainingClip) {
@@ -141,7 +156,12 @@ export class StudioAudioEngine {
     const clamped = Math.max(0, Math.min(this.clipDurationSec, clipPosSec));
     this.pausedClipPos = clamped;
     if (this.isPlaying) {
-      this.play(this.clipOffsetSec, this.clipDurationSec, clamped, this.onEndedCallback ?? undefined);
+      this.play(
+        this.clipOffsetSec,
+        this.clipDurationSec,
+        clamped,
+        this.onEndedCallback ?? undefined
+      );
     }
   }
 
@@ -168,6 +188,8 @@ export class StudioAudioEngine {
 
   public dispose(): void {
     this.stop();
+    this.dspChain?.dispose();
+    this.dspChain = null;
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

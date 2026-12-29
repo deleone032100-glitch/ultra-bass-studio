@@ -43,8 +43,8 @@ function getParticles(count: number): ParticleSeed[] {
     const depth = 0.35 + r3 * 0.65;
 
     list.push({
-      x0: r1 * VIDEO_WIDTH,
-      y0: r2 * VIDEO_HEIGHT,
+      x0: r1, // normalized 0..1
+      y0: r2, // normalized 0..1
       radius: 2.4 + r3 * 6.4,
       vy: 18 + r4 * 46,
       vx: (r5 - 0.5) * 16,
@@ -62,6 +62,7 @@ function getParticles(count: number): ParticleSeed[] {
 // Pre-rendered radial bokeh sprite for silky 60fps blurred particles on iPad Safari
 let bokehSpriteSoft: HTMLCanvasElement | null = null;
 let bokehSpriteDeep: HTMLCanvasElement | null = null;
+let smokeSprite: HTMLCanvasElement | null = null;
 
 function getBokehSprite(deep: boolean): HTMLCanvasElement {
   if (deep && bokehSpriteDeep) return bokehSpriteDeep;
@@ -90,6 +91,31 @@ function getBokehSprite(deep: boolean): HTMLCanvasElement {
 
   if (deep) bokehSpriteDeep = c;
   else bokehSpriteSoft = c;
+  return c;
+}
+
+function getSmokeSprite(): HTMLCanvasElement {
+  if (smokeSprite) return smokeSprite;
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d')!;
+  const blobs = [
+    { x: 128, y: 128, r: 120, a: 0.24 },
+    { x: 96, y: 112, r: 85, a: 0.16 },
+    { x: 162, y: 136, r: 88, a: 0.16 },
+    { x: 130, y: 158, r: 78, a: 0.14 },
+  ];
+  for (const b of blobs) {
+    const grad = g.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
+    grad.addColorStop(0, `rgba(226, 232, 240, ${b.a})`);
+    grad.addColorStop(0.55, `rgba(203, 213, 225, ${b.a * 0.45})`);
+    grad.addColorStop(1, 'rgba(203, 213, 225, 0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+  }
+  smokeSprite = c;
   return c;
 }
 
@@ -314,8 +340,8 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
     fps,
   } = params;
 
-  const W = VIDEO_WIDTH;
-  const H = VIDEO_HEIGHT;
+  const W = ctx.canvas.width || VIDEO_WIDTH;
+  const H = ctx.canvas.height || VIDEO_HEIGHT;
   const frameIndex = Math.round(clipTimeSec * fps);
 
   ctx.save();
@@ -323,7 +349,7 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   ctx.fillRect(0, 0, W, H);
 
   // =========================================================================
-  // 1. BACKGROUND LAYER (9:16 object-cover + bass pump + optional Camera Shake & RGB Glitch)
+  // 1. BACKGROUND LAYER (9:16 / 16:9 object-cover + Colorimetry + Camera Shake & RGB Glitch)
   // =========================================================================
   if (backgroundImg && backgroundImg.naturalWidth > 0 && backgroundImg.naturalHeight > 0) {
     const imgW = backgroundImg.naturalWidth;
@@ -371,6 +397,9 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
     }
     ctx.restore();
 
+    // Fast Safari-safe Colorimetry (Contrast, Saturation, Tint)
+    applyColorimetryOverlay(ctx, config, W, H);
+
     if (metrics.bassPunch > 0.15) {
       ctx.fillStyle = `rgba(255, 255, 255, ${(metrics.bassPunch * 0.045).toFixed(4)})`;
       ctx.fillRect(0, 0, W, H);
@@ -389,45 +418,28 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   ctx.fillRect(0, 0, W, H);
 
   // Radial edge vignette
-  const rGrad = ctx.createRadialGradient(W / 2, H / 2, W * 0.32, W / 2, H / 2, H * 0.65);
+  const rGrad = ctx.createRadialGradient(W / 2, H / 2, W * 0.32, W / 2, H / 2, Math.max(W, H) * 0.65);
   rGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
   rGrad.addColorStop(1, `rgba(0, 0, 0, ${Math.min(0.65, d * 0.95).toFixed(3)})`);
   ctx.fillStyle = rGrad;
   ctx.fillRect(0, 0, W, H);
 
   // =========================================================================
-  // 2. FLOATING BLURRED WHITE PARTICLES + AVEE TURBULENCE SPARKS
+  // 1b. HEADLIGHT FLARES & LOW SMOKE / FOG (Truck Special Effects)
+  // =========================================================================
+  if (config.smokeEnabled && config.smokeDensity > 0.02) {
+    drawLowSmokeLayer(ctx, config, metrics, clipTimeSec, W, H);
+  }
+
+  if (config.headlightsEnabled) {
+    drawHeadlightFlares(ctx, config, metrics, W, H);
+  }
+
+  // =========================================================================
+  // 2. PARTICLES (Sparks, Dust, Rain, Bokeh) + AVEE TURBULENCE SPARKS
   // =========================================================================
   if (config.showParticles && config.particleCount > 0) {
-    const particles = getParticles(config.particleCount);
-    const softSprite = getBokehSprite(false);
-    const deepSprite = getBokehSprite(true);
-    const bassBoost = 1 + metrics.bassPunch * 0.35 + Math.min(0.25, metrics.bassEnergy * 0.14);
-    const margin = 40;
-    const wrapH = H + margin * 2;
-    const wrapW = W + margin * 2;
-    const blurScale = 1 + config.particleBlur * 0.42;
-
-    for (let i = 0; i < particles.length; i++) {
-      const p = particles[i];
-      const rawY = p.y0 - clipTimeSec * p.vy * config.particleSpeed * p.depth;
-      const y = ((((rawY + margin) % wrapH) + wrapH) % wrapH) - margin;
-
-      const rawX =
-        p.x0 +
-        clipTimeSec * p.vx * config.particleSpeed +
-        Math.sin(clipTimeSec * p.swayFreq + p.phase) * p.swayAmp;
-      const x = ((((rawX + margin) % wrapW) + wrapW) % wrapW) - margin;
-
-      const twinkle = 0.45 + 0.55 * Math.sin(clipTimeSec * p.twinkleFreq + p.phase);
-      const alpha = Math.min(1, config.particleOpacity * p.depth * twinkle * bassBoost);
-      const r = p.radius * (0.9 + metrics.bassPunch * 0.25) * blurScale;
-      const sprite = p.depth < 0.62 ? deepSprite : softSprite;
-
-      ctx.globalAlpha = alpha;
-      ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
-    }
-    ctx.globalAlpha = 1;
+    drawTypedParticlesLayer(ctx, config, metrics, clipTimeSec, W, H);
   }
 
   if (config.fxAveeParticles && config.fxAveeParticleCount > 0) {
@@ -435,7 +447,7 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   }
 
   // =========================================================================
-  // 3. GLOWING HORIZONTAL BASS WAVEFORM / ARCOS AVEE
+  // 3. GLOWING HORIZONTAL BASS WAVEFORM / ARCOS AVEE / BARS / RING / BOLTS
   // =========================================================================
   if (config.showWaveform) {
     drawWaveformLayer(ctx, config, metrics, clipTimeSec, clipDurationSec, W, H);
@@ -472,8 +484,12 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   }
 
   // =========================================================================
-  // 7. BOTTOM PROGRESS BAR & DIGITAL COUNTDOWN CLOCK
+  // 7. SONG & ARTIST CARD + BOTTOM PROGRESS BAR & DIGITAL COUNTDOWN CLOCK
   // =========================================================================
+  if (config.showSongCard) {
+    drawSongCardLayer(ctx, config, metrics, clipTimeSec, clipDurationSec, W, H);
+  }
+
   if (config.showCountdown) {
     drawCountdownLayer(ctx, config, metrics, clipTimeSec, clipDurationSec, W, H);
   }
@@ -703,6 +719,338 @@ function drawOsciloscopioSplit(
 }
 
 /**
+ * Fast Safari-safe Colorimetry: Contrast, Saturation, and Tint presets.
+ */
+function applyColorimetryOverlay(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  W: number,
+  H: number
+): void {
+  // Contrast adjustment via soft-light/overlay
+  if (Math.abs(config.colorContrast - 1) > 0.03) {
+    ctx.save();
+    if (config.colorContrast > 1) {
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.globalAlpha = Math.min(0.45, (config.colorContrast - 1) * 0.75);
+      ctx.fillStyle = '#808080';
+      // Push blacks & whites subtly
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(1, '#000000');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      ctx.globalAlpha = Math.min(0.35, (1 - config.colorContrast) * 0.8);
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(0, 0, W, H);
+    }
+    ctx.restore();
+  }
+
+  // Saturation adjustment
+  if (config.colorSaturation < 0.96) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'saturation';
+    ctx.globalAlpha = Math.min(0.85, (1 - config.colorSaturation) * 1.1);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  } else if (config.colorSaturation > 1.06) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.globalAlpha = Math.min(0.28, (config.colorSaturation - 1) * 0.32);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  // Tint presets
+  if (config.colorTint === 'night_blue') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = 0.36;
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.14;
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  } else if (config.colorTint === 'warm_cinema') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = 0.24;
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.12;
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+}
+
+/**
+ * Animated low smoke / fog drifting across the bottom tires & pavement.
+ */
+function drawLowSmokeLayer(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  clipTimeSec: number,
+  W: number,
+  H: number
+): void {
+  const sprite = getSmokeSprite();
+  const count = Math.max(8, Math.round(8 + config.smokeDensity * 14));
+  const bassBillow = 1 + metrics.bassPunch * 0.14 + Math.min(0.08, metrics.bassEnergy * 0.05);
+
+  ctx.save();
+  for (let i = 0; i < count; i++) {
+    const r1 = seededRandom(i * 41 + 7);
+    const r2 = seededRandom(i * 43 + 11);
+    const r3 = seededRandom(i * 47 + 13);
+
+    const speed = (18 + r2 * 28) * (i % 2 === 0 ? 1 : -0.75);
+    const cloudSize = (340 + r3 * 340) * bassBillow;
+    const wrapW = W + cloudSize * 2;
+    const rawX = r1 * wrapW + clipTimeSec * speed;
+    const x = (((rawX % wrapW) + wrapW) % wrapW) - cloudSize;
+    const y = H * (0.72 + r2 * 0.26) - cloudSize * 0.45;
+
+    ctx.globalAlpha = Math.min(0.55, (0.14 + config.smokeDensity * 0.34) * (0.65 + r3 * 0.35));
+    ctx.drawImage(sprite, x, y, cloudSize, cloudSize * 0.72);
+  }
+  ctx.restore();
+}
+
+/**
+ * Reactive Headlight Flares (Left & Right) that flash & pulse with bass hits.
+ */
+function drawHeadlightFlares(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  W: number,
+  H: number
+): void {
+  const palette = {
+    white_cyan: { core: '#ffffff', mid: '#bae6fd', halo: '#0284c7' },
+    yellow: { core: '#fef9c3', mid: '#fde047', halo: '#ca8a04' },
+    blue: { core: '#e0f2fe', mid: '#60a5fa', halo: '#2563eb' },
+    red: { core: '#fee2e2', mid: '#f87171', halo: '#dc2626' },
+  }[config.headlightColor];
+
+  const bassReact = 0.45 + metrics.bassEnergy * 0.45 + metrics.bassPunch * 0.9;
+  const power = Math.min(1.6, config.headlightIntensity * bassReact);
+  const baseRadius = Math.min(W, H) * 0.21 * (0.8 + power * 0.35);
+
+  const flares = [
+    { x: (W * config.headlightLeftX) / 100, y: (H * config.headlightLeftY) / 100 },
+    { x: (W * config.headlightRightX) / 100, y: (H * config.headlightRightY) / 100 },
+  ];
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+
+  for (const f of flares) {
+    // Radial bloom
+    const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, baseRadius);
+    grad.addColorStop(0, palette.core);
+    grad.addColorStop(0.18, palette.mid);
+    grad.addColorStop(0.48, `${palette.halo}66`);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+
+    ctx.globalAlpha = Math.min(1, 0.55 + power * 0.4);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, baseRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp horizontal anamorphic lens flare streak
+    const streakW = baseRadius * (1.8 + metrics.bassPunch * 0.9);
+    const streakH = Math.max(4, 10 * power);
+    const sGrad = ctx.createLinearGradient(f.x - streakW, f.y, f.x + streakW, f.y);
+    sGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    sGrad.addColorStop(0.42, palette.mid);
+    sGrad.addColorStop(0.5, palette.core);
+    sGrad.addColorStop(0.58, palette.mid);
+    sGrad.addColorStop(1, 'rgba(0,0,0,0)');
+
+    ctx.globalAlpha = Math.min(0.95, 0.42 + metrics.bassPunch * 0.55);
+    ctx.fillStyle = sGrad;
+    ctx.fillRect(f.x - streakW, f.y - streakH / 2, streakW * 2, streakH);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Renders 4 selectable particle styles: Sparks, Luminous Dust, Rain, or Bokeh.
+ */
+function drawTypedParticlesLayer(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  clipTimeSec: number,
+  W: number,
+  H: number
+): void {
+  const particles = getParticles(config.particleCount);
+  const softSprite = getBokehSprite(false);
+  const deepSprite = getBokehSprite(true);
+  const bassBoost = 1 + metrics.bassPunch * 0.45 + Math.min(0.28, metrics.bassEnergy * 0.16);
+  const margin = 40;
+  const wrapH = H + margin * 2;
+  const wrapW = W + margin * 2;
+
+  ctx.save();
+  if (config.particleType === 'rain') {
+    ctx.strokeStyle = '#bae6fd';
+    ctx.lineCap = 'round';
+    const speedBoost = 1 + metrics.bassPunch * 0.65;
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      const fallY = p.y0 * H + clipTimeSec * (p.vy * 14) * config.particleSpeed * speedBoost * p.depth;
+      const y = ((((fallY + margin) % wrapH) + wrapH) % wrapH) - margin;
+      const driftX = p.x0 * W - clipTimeSec * 90 * config.particleSpeed * p.depth;
+      const x = ((((driftX + margin) % wrapW) + wrapW) % wrapW) - margin;
+      const len = (18 + p.radius * 4.5) * p.depth;
+      ctx.globalAlpha = Math.min(0.9, config.particleOpacity * 0.72 * p.depth);
+      ctx.lineWidth = Math.max(1.2, p.radius * 0.35);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - len * 0.22, y + len);
+      ctx.stroke();
+    }
+  } else if (config.particleType === 'sparks') {
+    const accel = 1 + metrics.bassEnergy * 0.75 + metrics.bassPunch * 1.3;
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      const rawY = p.y0 * H - clipTimeSec * (p.vy * 2.2) * config.particleSpeed * accel * p.depth;
+      const y = ((((rawY + margin) % wrapH) + wrapH) % wrapH) - margin;
+      const rawX =
+        p.x0 * W +
+        clipTimeSec * p.vx * 1.8 * config.particleSpeed +
+        Math.sin(clipTimeSec * p.swayFreq * 2 + p.phase) * p.swayAmp * (1 + metrics.bassPunch);
+      const x = ((((rawX + margin) % wrapW) + wrapW) % wrapW) - margin;
+      const alpha = Math.min(1, config.particleOpacity * p.depth * bassBoost);
+      const r = p.radius * (0.65 + metrics.bassPunch * 0.45);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = i % 3 === 0 ? '#fde047' : i % 3 === 1 ? '#fb923c' : '#ffffff';
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (config.particleType === 'dust') {
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      const rawY = p.y0 * H - clipTimeSec * (p.vy * 0.55) * config.particleSpeed * p.depth;
+      const y = ((((rawY + margin) % wrapH) + wrapH) % wrapH) - margin;
+      const rawX =
+        p.x0 * W +
+        Math.sin(clipTimeSec * p.swayFreq * 0.8 + p.phase) * (p.swayAmp * 1.3);
+      const x = ((((rawX + margin) % wrapW) + wrapW) % wrapW) - margin;
+      const twinkle = 0.35 + 0.65 * Math.sin(clipTimeSec * p.twinkleFreq + p.phase);
+      ctx.globalAlpha = Math.min(1, config.particleOpacity * p.depth * twinkle * bassBoost);
+      const r = Math.max(1.5, p.radius * 0.55);
+      ctx.drawImage(softSprite, x - r, y - r, r * 2, r * 2);
+    }
+  } else {
+    // Bokeh (default)
+    const blurScale = 1 + config.particleBlur * 0.42;
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      const rawY = p.y0 * H - clipTimeSec * p.vy * config.particleSpeed * p.depth;
+      const y = ((((rawY + margin) % wrapH) + wrapH) % wrapH) - margin;
+      const rawX =
+        p.x0 * W +
+        clipTimeSec * p.vx * config.particleSpeed +
+        Math.sin(clipTimeSec * p.swayFreq + p.phase) * p.swayAmp;
+      const x = ((((rawX + margin) % wrapW) + wrapW) % wrapW) - margin;
+      const twinkle = 0.45 + 0.55 * Math.sin(clipTimeSec * p.twinkleFreq + p.phase);
+      const alpha = Math.min(1, config.particleOpacity * p.depth * twinkle * bassBoost);
+      const r = p.radius * (0.9 + metrics.bassPunch * 0.25) * blurScale;
+      const sprite = p.depth < 0.62 ? deepSprite : softSprite;
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Song & Artist frosted translucent card at the bottom.
+ */
+function drawSongCardLayer(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  clipTimeSec: number,
+  clipDurationSec: number,
+  W: number,
+  H: number
+): void {
+  const title = config.songTitle.trim() || 'Ultra Bass Track';
+  const artist = config.songArtist.trim() || 'El Compa MX';
+  const elapsed = formatMMSS(Math.min(clipDurationSec, Math.max(0, clipTimeSec)));
+  const total = formatMMSS(clipDurationSec);
+
+  const cardW = Math.min(W - 88, 720);
+  const cardH = 98;
+  const cardX = (W - cardW) / 2;
+  const cardY = config.showCountdown ? (H * config.countdownY) / 100 - 175 : H - 155;
+
+  ctx.save();
+  drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 22);
+  ctx.fillStyle = 'rgba(8, 13, 24, 0.72)';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.shadowColor = config.accentColor;
+  ctx.shadowBlur = 10 + metrics.bassPunch * 12;
+  ctx.stroke();
+
+  // Music note badge
+  const badgeSize = 62;
+  const badgeX = cardX + 18;
+  const badgeY = cardY + (cardH - badgeSize) / 2;
+  ctx.save();
+  drawRoundedRectPath(ctx, badgeX, badgeY, badgeSize, badgeSize, 14);
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+  ctx.fill();
+  ctx.strokeStyle = config.accentColor;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.font = "900 32px 'Montserrat', sans-serif";
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('♫', badgeX + badgeSize / 2, badgeY + badgeSize / 2 + 2);
+  ctx.restore();
+
+  // Title & Artist
+  const textX = badgeX + badgeSize + 18;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = "800 28px 'Montserrat', -apple-system, sans-serif";
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(title, textX, cardY + 36, cardW - 220);
+
+  ctx.font = "600 21px 'Montserrat', -apple-system, sans-serif";
+  ctx.fillStyle = 'rgba(203, 213, 225, 0.88)';
+  ctx.fillText(artist, textX, cardY + 67, cardW - 220);
+
+  // Elapsed / total
+  ctx.textAlign = 'right';
+  ctx.font = "700 22px 'JetBrains Mono', ui-monospace, monospace";
+  ctx.fillStyle = config.accentColor;
+  ctx.fillText(`${elapsed}/${total}`, cardX + cardW - 22, cardY + cardH / 2);
+  ctx.restore();
+}
+
+/**
  * Effect: "Partículas Avee (Chispas / Turbulencia)" — Luminous spark particles that surge upward
  * and outward with turbulence accelerated by sub-bass beats.
  */
@@ -730,11 +1078,11 @@ function drawAveeTurbulenceParticles(
   ctx.save();
   for (let i = 0; i < particles.length; i++) {
     const p = particles[i];
-    const rawY = p.y0 - effectiveTime * (p.vy * 1.55) * p.depth;
+    const rawY = p.y0 * H - effectiveTime * (p.vy * 1.55) * p.depth;
     const y = ((((rawY + margin) % wrapH) + wrapH) % wrapH) - margin;
 
     const swirl = Math.sin(clipTimeSec * p.swayFreq * 2.2 + p.phase) * p.swayAmp * turb;
-    const rawX = p.x0 + effectiveTime * p.vx * 1.6 + swirl;
+    const rawX = p.x0 * W + effectiveTime * p.vx * 1.6 + swirl;
     const x = ((((rawX + margin) % wrapW) + wrapW) % wrapW) - margin;
 
     const alpha = Math.min(1, (0.35 + metrics.bassPunch * 0.65) * p.depth);
@@ -1076,6 +1424,285 @@ function drawAveePlayerAndBottomWave(
   }
 }
 
+/**
+ * Computes dynamic bass-reactive color when waveDynamicGradient is enabled.
+ */
+function getDynamicWaveColor(config: StudioConfig, metrics: BassFrameMetrics): string {
+  if (!config.waveDynamicGradient) {
+    return config.waveColor || '#FFFFFF';
+  }
+  const intensity = Math.min(1, metrics.bassEnergy * 0.55 + metrics.bassPunch * 0.6);
+  // Smoothly shift hue from Cyan (195) -> Electric Violet (275) -> Hot Coral/Red (355)
+  const hue = Math.round(195 + intensity * 155);
+  const light = Math.round(78 - intensity * 18);
+  return `hsl(${hue}, 95%, ${light}%)`;
+}
+
+/**
+ * Style: "Barras con Reflejo" — Car Audio spectrum bars at the bottom with a wet-pavement mirror reflection.
+ */
+function drawReflectedBars(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  W: number,
+  H: number
+): void {
+  const barCount = 40;
+  const bins = metrics.spectrumBins;
+  const marginX = W > H ? 140 : 54;
+  const totalW = W - marginX * 2;
+  const step = totalW / barCount;
+  const barW = Math.max(4, Math.min(step * 0.82, config.barsThickness));
+  const maxH = config.barsHeight;
+  const baseLineY = Math.min(H - 130, (H * Math.max(58, config.waveVerticalPosition)) / 100);
+  const baseColor = getDynamicWaveColor(config, metrics);
+  const accent = config.accentColor || '#38BDF8';
+  const dynamicGlow = config.waveGlow * (0.85 + metrics.bassPunch * 0.65);
+
+  ctx.save();
+  for (let i = 0; i < barCount; i++) {
+    // Symmetric center-peaking Car Audio EQ layout
+    const sym = Math.abs(i - (barCount - 1) / 2) / ((barCount - 1) / 2);
+    const binIdx = Math.min(bins.length - 1, Math.floor(sym * (bins.length - 1)));
+    const energy = Math.min(1.25, bins[binIdx] ?? 0);
+    const h = Math.max(6, energy * maxH);
+    const x = marginX + i * step + (step - barW) / 2;
+
+    // Upper glowing bar
+    const barGrad = ctx.createLinearGradient(x, baseLineY - h, x, baseLineY);
+    barGrad.addColorStop(0, baseColor);
+    barGrad.addColorStop(1, accent);
+
+    ctx.save();
+    drawRoundedRectPath(ctx, x, baseLineY - h, barW, h, Math.min(6, barW / 2));
+    ctx.fillStyle = barGrad;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = dynamicGlow * 0.85;
+    ctx.fill();
+    ctx.restore();
+
+    // Wet-pavement mirror reflection downward
+    if (config.barsReflectionOpacity > 0.02) {
+      const refH = h * 0.72;
+      const refGrad = ctx.createLinearGradient(x, baseLineY + 4, x, baseLineY + 4 + refH);
+      refGrad.addColorStop(0, accent);
+      refGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.save();
+      ctx.globalAlpha = config.barsReflectionOpacity * 0.58;
+      drawRoundedRectPath(ctx, x, baseLineY + 4, barW, refH, Math.min(5, barW / 2));
+      ctx.fillStyle = refGrad;
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Horizon floor glow line
+  ctx.beginPath();
+  ctx.moveTo(marginX, baseLineY + 2);
+  ctx.lineTo(W - marginX, baseLineY + 2);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Style: "Anillo Trap Nation" — Smooth closed liquid Bézier ring around center logo expanding with sub-bass.
+ */
+function drawTrapNationRing(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  clipTimeSec: number,
+  W: number,
+  H: number
+): void {
+  const cx = W / 2;
+  const cy = H / 2 + config.logoOffsetY;
+  const baseRadius = Math.min(W, H) * 0.21 + metrics.bassEnergy * 24 + metrics.bassPunch * 36;
+  const amp = config.waveAmplitude * 0.55;
+  const bins = metrics.spectrumBins;
+  const ptCount = 48;
+  const pts: Point[] = [];
+
+  for (let i = 0; i < ptCount; i++) {
+    const angle = (i / ptCount) * Math.PI * 2 - Math.PI / 2;
+    const sym = i < ptCount / 2 ? i : ptCount - i;
+    const binIdx = Math.min(bins.length - 1, Math.floor((sym / (ptCount / 2)) * bins.length));
+    const energy = bins[binIdx] ?? 0;
+    const liquid = Math.sin(angle * 4 + clipTimeSec * 4.5) * (6 + metrics.bassEnergy * 10);
+    const r = baseRadius + energy * amp + liquid;
+    pts.push({
+      x: cx + Math.cos(angle) * r,
+      y: cy + Math.sin(angle) * r,
+    });
+  }
+
+  const color = getDynamicWaveColor(config, metrics);
+  const dynamicGlow = config.waveGlow * (0.9 + metrics.bassPunch * 0.7);
+
+  // Trace closed smooth quadratic/Catmull-Rom curve
+  const traceClosedRing = () => {
+    ctx.beginPath();
+    const firstMidX = (pts[ptCount - 1].x + pts[0].x) / 2;
+    const firstMidY = (pts[ptCount - 1].y + pts[0].y) / 2;
+    ctx.moveTo(firstMidX, firstMidY);
+    for (let i = 0; i < ptCount; i++) {
+      const next = pts[(i + 1) % ptCount];
+      const midX = (pts[i].x + next.x) / 2;
+      const midY = (pts[i].y + next.y) / 2;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
+    }
+    ctx.closePath();
+  };
+
+  ctx.save();
+  // Outer neon aura
+  if (config.waveGlow > 0) {
+    traceClosedRing();
+    ctx.strokeStyle = config.accentColor || '#38BDF8';
+    ctx.lineWidth = config.waveStrokeWidth * 2.4;
+    ctx.globalAlpha = 0.45 + metrics.bassPunch * 0.3;
+    ctx.shadowColor = config.accentColor || '#38BDF8';
+    ctx.shadowBlur = dynamicGlow * 1.3;
+    ctx.stroke();
+  }
+
+  // Crisp bright ring core
+  traceClosedRing();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = config.waveStrokeWidth;
+  ctx.globalAlpha = 0.98;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = Math.max(4, dynamicGlow * 0.45);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Style: "Borde Neón" — Luminous perimeter frame around the entire video pulsing inward with bass.
+ */
+function drawNeonBorder(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  W: number,
+  H: number
+): void {
+  const color = getDynamicWaveColor(config, metrics);
+  const pulse = metrics.bassEnergy * 0.5 + metrics.bassPunch * 0.85;
+  const inset = 16;
+  const radius = 34;
+  const strokeW = Math.max(3, config.waveStrokeWidth * (1.2 + pulse * 0.9));
+  const glow = Math.max(14, config.waveGlow * (1.2 + pulse * 1.1));
+
+  ctx.save();
+  // Inward neon edge wash
+  const edgeGrad = ctx.createRadialGradient(
+    W / 2,
+    H / 2,
+    Math.min(W, H) * 0.32,
+    W / 2,
+    H / 2,
+    Math.max(W, H) * 0.68
+  );
+  edgeGrad.addColorStop(0, 'rgba(0,0,0,0)');
+  edgeGrad.addColorStop(0.75, 'rgba(0,0,0,0)');
+  edgeGrad.addColorStop(1, color);
+  ctx.globalAlpha = Math.min(0.45, 0.1 + pulse * 0.28);
+  ctx.fillStyle = edgeGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Outer glow frame
+  drawRoundedRectPath(ctx, inset, inset, W - inset * 2, H - inset * 2, radius);
+  ctx.strokeStyle = config.accentColor || color;
+  ctx.lineWidth = strokeW * 2.1;
+  ctx.globalAlpha = Math.min(0.85, 0.35 + pulse * 0.45);
+  ctx.shadowColor = color;
+  ctx.shadowBlur = glow;
+  ctx.stroke();
+
+  // Crisp inner white core frame
+  drawRoundedRectPath(ctx, inset, inset, W - inset * 2, H - inset * 2, radius);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = strokeW * 0.75;
+  ctx.globalAlpha = 0.96;
+  ctx.shadowColor = '#FFFFFF';
+  ctx.shadowBlur = glow * 0.35;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Style: "Rayos Eléctricos" — Crisp branching lightning bolts shooting from center/sides
+ * ONLY when bass exceeds bassThreshold (metrics.bassPunch > 0).
+ */
+function drawElectricBolts(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  clipTimeSec: number,
+  W: number,
+  H: number
+): void {
+  if (metrics.bassPunch <= 0.04) return;
+
+  const cx = W / 2;
+  const cy = (H * config.waveVerticalPosition) / 100;
+  const boltCount = Math.min(10, Math.max(4, Math.round(4 + metrics.bassPunch * 6)));
+  const color = getDynamicWaveColor(config, metrics);
+  const glow = Math.max(12, config.waveGlow * (1 + metrics.bassPunch));
+  const seedBase = Math.floor(clipTimeSec * 24);
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  for (let b = 0; b < boltCount; b++) {
+    const angleBase = (b / boltCount) * Math.PI * 2 + seededRandom(seedBase + b * 7) * 0.45;
+    const maxLen = Math.min(W, H) * (0.28 + metrics.bassPunch * 0.32);
+    const segments = 9;
+    const pts: Point[] = [];
+    const startR = 65;
+
+    for (let s = 0; s <= segments; s++) {
+      const u = s / segments;
+      const r = startR + u * maxLen;
+      const jitter =
+        s === 0 ? 0 : (seededRandom(seedBase * 31 + b * 17 + s * 13) - 0.5) * 62 * (0.4 + u);
+      const perpAngle = angleBase + Math.PI / 2;
+      pts.push({
+        x: cx + Math.cos(angleBase) * r + Math.cos(perpAngle) * jitter,
+        y: cy + Math.sin(angleBase) * r + Math.sin(perpAngle) * jitter,
+      });
+    }
+
+    // Outer electric aura
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let s = 1; s < pts.length; s++) ctx.lineTo(pts[s].x, pts[s].y);
+    ctx.strokeStyle = config.accentColor || '#38BDF8';
+    ctx.lineWidth = config.waveStrokeWidth * 2.1;
+    ctx.globalAlpha = Math.min(0.85, 0.35 + metrics.bassPunch * 0.5);
+    ctx.shadowColor = '#38BDF8';
+    ctx.shadowBlur = glow;
+    ctx.stroke();
+
+    // Bright white lightning core
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.8, config.waveStrokeWidth * 0.72);
+    ctx.globalAlpha = Math.min(1, 0.65 + metrics.bassPunch * 0.35);
+    ctx.shadowColor = '#FFFFFF';
+    ctx.shadowBlur = glow * 0.35;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 function drawWaveformLayer(
   ctx: CanvasRenderingContext2D,
   config: StudioConfig,
@@ -1088,6 +1715,22 @@ function drawWaveformLayer(
   const centerY = (H * config.waveVerticalPosition) / 100;
 
   // Dispatch specialized styles first
+  if (config.waveStyle === 'reflected_bars') {
+    drawReflectedBars(ctx, config, metrics, W, H);
+    return;
+  }
+  if (config.waveStyle === 'trap_ring') {
+    drawTrapNationRing(ctx, config, metrics, clipTimeSec, W, H);
+    return;
+  }
+  if (config.waveStyle === 'neon_border') {
+    drawNeonBorder(ctx, config, metrics, W, H);
+    return;
+  }
+  if (config.waveStyle === 'electric_bolts') {
+    drawElectricBolts(ctx, config, metrics, clipTimeSec, W, H);
+    return;
+  }
   if (config.waveStyle === 'avee_arches') {
     drawAveeArches(ctx, config, metrics, W, H);
     return;
@@ -1106,7 +1749,7 @@ function drawWaveformLayer(
   const { wavePoints, envelopePoints, bassEnergy, bassPunch } = metrics;
   const n = wavePoints.length;
   const amp = config.waveAmplitude;
-  const color = config.waveColor || '#FFFFFF';
+  const color = getDynamicWaveColor(config, metrics);
 
   const curves: Point[][] = [];
 

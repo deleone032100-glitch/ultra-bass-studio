@@ -2,32 +2,42 @@ import React, { useState } from 'react';
 import {
   Activity,
   BarChart3,
+  BookmarkPlus,
   ChevronDown,
   ChevronUp,
   Image as ImageIcon,
+  Lightbulb,
   Music,
+  Palette,
   Sliders,
   Sparkles,
   Speaker,
   Trash2,
   Type,
   Upload,
+  Volume2,
   Zap,
 } from 'lucide-react';
 import {
   CenterMode,
+  ColorGradePreset,
   CountdownFormat,
   ExportEnginePreference,
+  HeadlightColorPreset,
+  ParticleKind,
   SpeakerLayout,
   StudioConfig,
   WaveStyle,
 } from '../types/studio';
+import { StudioPreset } from '../utils/presets';
 import { TouchSlider } from './ui/TouchSlider';
 
 type TabKey = 'media' | 'wave' | 'brand' | 'effects';
 
 interface ControlsPanelProps {
   config: StudioConfig;
+  presets: StudioPreset[];
+  selectedPresetId: string;
   bgFileName: string;
   audioFileName: string;
   logoFileName: string;
@@ -38,6 +48,9 @@ interface ControlsPanelProps {
   audioTotalDuration: number;
   enginePreference: ExportEnginePreference;
   onUpdateConfig: <K extends keyof StudioConfig>(key: K, value: StudioConfig[K]) => void;
+  onSelectPreset: (id: string) => void;
+  onSavePreset: (name: string) => void;
+  onDeletePreset: (id: string) => void;
   onSelectBackgroundFile: (file: File) => void;
   onSelectAudioFile: (file: File) => void;
   onSelectLogoFile: (file: File) => void;
@@ -54,6 +67,10 @@ const WAVE_STYLES: Array<{ value: WaveStyle; label: string; desc: string }> = [
   { value: 'split_center', label: 'Split Center', desc: 'Alas a los lados del logo' },
   { value: 'dual_mirror', label: 'Dual Mirror', desc: 'Doble onda simétrica' },
   { value: 'continuous', label: 'Continua', desc: 'Línea horizontal clásica' },
+  { value: 'reflected_bars', label: 'Barras con Reflejo', desc: 'Barras + reflejo espejo' },
+  { value: 'trap_ring', label: 'Anillo Trap Nation', desc: 'Círculo líquido en logo' },
+  { value: 'neon_border', label: 'Borde Neón', desc: 'Marco luminoso al bajo' },
+  { value: 'electric_bolts', label: 'Rayos Eléctricos', desc: 'Relámpagos en golpes' },
   { value: 'epicenter_pulse', label: 'Pulso Epicenter', desc: 'Curva suave sub-bajos' },
   { value: 'oscilloscope_split', label: 'Osciloscopio Split', desc: 'Alas eléctricas + hueco' },
   { value: 'avee_arches', label: 'Arcos + Reproductor Avee', desc: 'Arcos ( ) + controles' },
@@ -64,6 +81,26 @@ const SPEAKER_LAYOUTS: Array<{ value: SpeakerLayout; label: string }> = [
   { value: '2', label: '2' },
   { value: '3', label: '3' },
   { value: 'custom', label: 'Personalizado' },
+];
+
+const HEADLIGHT_COLORS: Array<{ value: HeadlightColorPreset; label: string }> = [
+  { value: 'white_cyan', label: 'Blanco / Cyan' },
+  { value: 'yellow', label: 'Amarillo' },
+  { value: 'blue', label: 'Azul' },
+  { value: 'red', label: 'Rojo' },
+];
+
+const PARTICLE_TYPES: Array<{ value: ParticleKind; label: string }> = [
+  { value: 'sparks', label: 'Chispas' },
+  { value: 'dust', label: 'Polvo luminoso' },
+  { value: 'rain', label: 'Lluvia' },
+  { value: 'bokeh', label: 'Bokeh' },
+];
+
+const COLOR_TINTS: Array<{ value: ColorGradePreset; label: string }> = [
+  { value: 'normal', label: 'Normal' },
+  { value: 'night_blue', label: 'Noche Azul' },
+  { value: 'warm_cinema', label: 'Cine Cálido' },
 ];
 
 const TouchToggle: React.FC<{
@@ -93,6 +130,8 @@ const TouchToggle: React.FC<{
 
 export const ControlsPanel: React.FC<ControlsPanelProps> = ({
   config,
+  presets,
+  selectedPresetId,
   bgFileName,
   audioFileName,
   logoFileName,
@@ -103,6 +142,9 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
   audioTotalDuration,
   enginePreference,
   onUpdateConfig,
+  onSelectPreset,
+  onSavePreset,
+  onDeletePreset,
   onSelectBackgroundFile,
   onSelectAudioFile,
   onSelectLogoFile,
@@ -113,7 +155,10 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
   onResetDefaults,
 }) => {
   const [activeTab, setActiveTab] = useState<TabKey>('wave');
-  const [aveePanelOpen, setAveePanelOpen] = useState(true);
+  const [aveePanelOpen, setAveePanelOpen] = useState(false);
+
+  const selectedPreset = presets.find((p) => p.id === selectedPresetId);
+  const canDeleteSelected = Boolean(selectedPreset && !selectedPreset.builtIn);
 
   const maxOffset = Math.max(0, Math.floor(audioTotalDuration > 5 ? audioTotalDuration - 5 : 180));
 
@@ -124,8 +169,79 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
     { id: 'effects', label: 'Efectos', icon: <Sparkles className="h-4 w-4" /> },
   ];
 
+  const handlePromptSavePreset = () => {
+    const name = window.prompt('Nombre para guardar este preset:', 'Mi Troca Pro');
+    if (name && name.trim()) {
+      onSavePreset(name.trim());
+    }
+  };
+
   return (
     <section className="flex flex-col rounded-3xl border border-slate-800/90 bg-slate-900/60 shadow-2xl backdrop-blur-md lg:h-full lg:overflow-hidden">
+      {/* 1. QUICK-FLOW TOP BAR (9:16 / 16:9 + Presets Guardados) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/60 px-3 py-2.5">
+        {/* Format Selector */}
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            Formato:
+          </span>
+          <div className="inline-flex rounded-xl border border-slate-700/80 bg-slate-900 p-0.5">
+            {(['9:16', '16:9'] as const).map((fmt) => {
+              const active = config.videoFormat === fmt;
+              return (
+                <button
+                  key={fmt}
+                  type="button"
+                  onClick={() => onUpdateConfig('videoFormat', fmt)}
+                  className={`min-h-[34px] rounded-lg px-2.5 font-mono text-xs font-extrabold transition ${
+                    active ? 'bg-sky-500 text-slate-950 shadow' : 'text-slate-300'
+                  }`}
+                >
+                  {fmt}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Presets Guardados (localStorage) */}
+        <div className="flex flex-1 items-center justify-end gap-1.5">
+          <select
+            aria-label="Presets Guardados"
+            value={selectedPresetId}
+            onChange={(e) => onSelectPreset(e.target.value)}
+            className="min-h-[36px] max-w-[170px] flex-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-slate-100 outline-none focus:border-sky-400"
+          >
+            <option value="">Presets guardados...</option>
+            {presets.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.builtIn ? `★ ${p.name}` : p.name}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={handlePromptSavePreset}
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-sky-400/40 bg-sky-500/15 px-2.5 text-xs font-extrabold text-sky-200 active:scale-95"
+          >
+            <BookmarkPlus className="h-3.5 w-3.5" />
+            <span>+ Guardar</span>
+          </button>
+
+          {canDeleteSelected && (
+            <button
+              type="button"
+              onClick={() => onDeletePreset(selectedPresetId)}
+              aria-label="Borrar preset seleccionado"
+              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border border-rose-500/40 bg-rose-500/15 text-rose-300 active:scale-95"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Touch Tab Bar */}
       <div className="grid grid-cols-4 gap-1.5 border-b border-slate-800 p-2.5">
         {tabs.map((tab) => {
@@ -135,7 +251,7 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-xs font-bold transition sm:flex-row sm:gap-1.5 ${
+              className={`flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-2xl px-2 py-1.5 text-xs font-bold transition sm:flex-row sm:gap-1.5 ${
                 active
                   ? 'bg-sky-500 text-slate-950 shadow-md shadow-sky-500/25'
                   : 'bg-slate-800/70 text-slate-300 hover:bg-slate-800'
@@ -313,7 +429,7 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                 </div>
               </div>
 
-              {/* Wave Style Selector */}
+              {/* 10 Wave Style Selector */}
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {WAVE_STYLES.map((st) => {
                   const selected = config.waveStyle === st.value;
@@ -324,15 +440,16 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                       onClick={() => {
                         onUpdateConfig('waveStyle', st.value);
                         if (!config.showWaveform) onUpdateConfig('showWaveform', true);
+                        if (st.value === 'avee_arches') setAveePanelOpen(true);
                       }}
-                      className={`min-h-[54px] rounded-xl border p-2.5 text-left transition active:scale-95 ${
+                      className={`min-h-[52px] rounded-xl border p-2 text-left transition active:scale-95 ${
                         selected && config.showWaveform
                           ? 'border-sky-400 bg-sky-500/20 text-white shadow-sm shadow-sky-500/20'
                           : 'border-slate-700 bg-slate-900/70 text-slate-300'
                       }`}
                     >
                       <div className="text-xs font-extrabold">{st.label}</div>
-                      <div className="text-[11px] text-slate-400">{st.desc}</div>
+                      <div className="text-[10px] text-slate-400">{st.desc}</div>
                     </button>
                   );
                 })}
@@ -379,43 +496,83 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
 
               {config.showWaveform && (
                 <>
-                  <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
-                    <TouchSlider
-                      label="Amplitud máxima"
-                      value={config.waveAmplitude}
-                      min={50}
-                      max={340}
-                      step={5}
-                      unit="px"
-                      onChange={(v) => onUpdateConfig('waveAmplitude', v)}
-                    />
-                    <TouchSlider
-                      label="Grosor de línea"
-                      value={config.waveStrokeWidth}
-                      min={1.5}
-                      max={12}
-                      step={0.5}
-                      unit="px"
-                      onChange={(v) => onUpdateConfig('waveStrokeWidth', v)}
-                    />
-                    <TouchSlider
-                      label="Brillo (Glow)"
-                      value={config.waveGlow}
-                      min={0}
-                      max={50}
-                      step={1}
-                      onChange={(v) => onUpdateConfig('waveGlow', v)}
-                    />
-                    <TouchSlider
-                      label="Altura de la onda (Y)"
-                      value={config.waveVerticalPosition}
-                      min={25}
-                      max={80}
-                      step={0.5}
-                      unit="%"
-                      onChange={(v) => onUpdateConfig('waveVerticalPosition', v)}
-                    />
-                  </div>
+                  {config.waveStyle === 'reflected_bars' ? (
+                    <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                      <TouchSlider
+                        label="Altura de barras"
+                        value={config.barsHeight}
+                        min={50}
+                        max={320}
+                        step={5}
+                        unit="px"
+                        onChange={(v) => onUpdateConfig('barsHeight', v)}
+                      />
+                      <TouchSlider
+                        label="Grosor de barra"
+                        value={config.barsThickness}
+                        min={4}
+                        max={24}
+                        step={0.5}
+                        unit="px"
+                        onChange={(v) => onUpdateConfig('barsThickness', v)}
+                      />
+                      <TouchSlider
+                        label="Brillo (Glow)"
+                        value={config.waveGlow}
+                        min={0}
+                        max={50}
+                        step={1}
+                        onChange={(v) => onUpdateConfig('waveGlow', v)}
+                      />
+                      <TouchSlider
+                        label="Opacidad del reflejo"
+                        value={config.barsReflectionOpacity}
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        formatValue={(v) => `${Math.round(v * 100)}%`}
+                        onChange={(v) => onUpdateConfig('barsReflectionOpacity', v)}
+                      />
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                      <TouchSlider
+                        label="Amplitud máxima"
+                        value={config.waveAmplitude}
+                        min={50}
+                        max={340}
+                        step={5}
+                        unit="px"
+                        onChange={(v) => onUpdateConfig('waveAmplitude', v)}
+                      />
+                      <TouchSlider
+                        label="Grosor de línea"
+                        value={config.waveStrokeWidth}
+                        min={1.5}
+                        max={12}
+                        step={0.5}
+                        unit="px"
+                        onChange={(v) => onUpdateConfig('waveStrokeWidth', v)}
+                      />
+                      <TouchSlider
+                        label="Brillo (Glow)"
+                        value={config.waveGlow}
+                        min={0}
+                        max={50}
+                        step={1}
+                        onChange={(v) => onUpdateConfig('waveGlow', v)}
+                      />
+                      <TouchSlider
+                        label="Altura de la onda (Y)"
+                        value={config.waveVerticalPosition}
+                        min={25}
+                        max={80}
+                        step={0.5}
+                        unit="%"
+                        onChange={(v) => onUpdateConfig('waveVerticalPosition', v)}
+                      />
+                    </div>
+                  )}
 
                   {(config.waveStyle === 'oscilloscope_split' ||
                     config.waveStyle === 'split_center') && (
@@ -434,6 +591,17 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
                       <span className="text-sm font-semibold text-slate-200">
+                        Degradado dinámico por bajo
+                      </span>
+                      <TouchToggle
+                        checked={config.waveDynamicGradient}
+                        label="Degradado dinámico por bajo"
+                        onChange={(v) => onUpdateConfig('waveDynamicGradient', v)}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
+                      <span className="text-sm font-semibold text-slate-200">
                         Brillo / pulso sincronizado en logo central
                       </span>
                       <TouchToggle
@@ -442,23 +610,184 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                         onChange={(v) => onUpdateConfig('logoSyncGlow', v)}
                       />
                     </div>
-
-                    {config.waveStyle !== 'epicenter_pulse' &&
-                      config.waveStyle !== 'oscilloscope_split' &&
-                      config.waveStyle !== 'avee_arches' && (
-                        <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
-                          <span className="text-sm font-semibold text-slate-200">
-                            Picos verticales en golpes fuertes
-                          </span>
-                          <TouchToggle
-                            checked={config.waveBassSpikes}
-                            label="Picos verticales en golpes fuertes"
-                            onChange={(v) => onUpdateConfig('waveBassSpikes', v)}
-                          />
-                        </div>
-                      )}
                   </div>
                 </>
+              )}
+            </div>
+
+            {/* Faros Reactivos, Humo y Ambiente (Special Truck Effects) */}
+            <div className="space-y-4 rounded-2xl border border-sky-500/30 bg-slate-950/65 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Lightbulb className="h-5 w-5 text-sky-400" />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">
+                      Faros Reactivos, Humo y Ambiente
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Arrastra los puntos L / R sobre la vista previa o ajusta abajo
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Headlight Flares */}
+              <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-100">
+                    Destello de faros (Headlight Flares)
+                  </span>
+                  <TouchToggle
+                    checked={config.headlightsEnabled}
+                    label="Destello de faros"
+                    onChange={(v) => onUpdateConfig('headlightsEnabled', v)}
+                  />
+                </div>
+
+                {config.headlightsEnabled && (
+                  <div className="space-y-3 pt-1">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <TouchSlider
+                        label="Intensidad de destello"
+                        value={config.headlightIntensity}
+                        min={0.15}
+                        max={1.5}
+                        step={0.05}
+                        formatValue={(v) => `${Math.round(v * 100)}%`}
+                        onChange={(v) => onUpdateConfig('headlightIntensity', v)}
+                      />
+                      <div className="space-y-1">
+                        <span className="text-sm font-semibold text-slate-200">Color de faros</span>
+                        <select
+                          value={config.headlightColor}
+                          onChange={(e) =>
+                            onUpdateConfig(
+                              'headlightColor',
+                              e.target.value as HeadlightColorPreset
+                            )
+                          }
+                          className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs font-bold text-white outline-none focus:border-sky-400"
+                        >
+                          {HEADLIGHT_COLORS.map((c) => (
+                            <option key={c.value} value={c.value}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <TouchSlider
+                        label="Faro Izq X"
+                        value={config.headlightLeftX}
+                        min={5}
+                        max={95}
+                        step={1}
+                        unit="%"
+                        onChange={(v) => onUpdateConfig('headlightLeftX', v)}
+                      />
+                      <TouchSlider
+                        label="Faro Izq Y"
+                        value={config.headlightLeftY}
+                        min={10}
+                        max={92}
+                        step={1}
+                        unit="%"
+                        onChange={(v) => onUpdateConfig('headlightLeftY', v)}
+                      />
+                      <TouchSlider
+                        label="Faro Der X"
+                        value={config.headlightRightX}
+                        min={5}
+                        max={95}
+                        step={1}
+                        unit="%"
+                        onChange={(v) => onUpdateConfig('headlightRightX', v)}
+                      />
+                      <TouchSlider
+                        label="Faro Der Y"
+                        value={config.headlightRightY}
+                        min={10}
+                        max={92}
+                        step={1}
+                        unit="%"
+                        onChange={(v) => onUpdateConfig('headlightRightY', v)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Low Smoke / Fog */}
+              <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-100">
+                    Humo / Niebla baja en llantas
+                  </span>
+                  <TouchToggle
+                    checked={config.smokeEnabled}
+                    label="Humo / Niebla baja"
+                    onChange={(v) => onUpdateConfig('smokeEnabled', v)}
+                  />
+                </div>
+                {config.smokeEnabled && (
+                  <TouchSlider
+                    label="Densidad de humo"
+                    value={config.smokeDensity}
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) => onUpdateConfig('smokeDensity', v)}
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Bass Boost Real (Epicenter 50-80 Hz) */}
+            <div className="space-y-3 rounded-2xl border border-emerald-500/30 bg-slate-950/65 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Volume2 className="h-5 w-5 text-emerald-400" />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">
+                      Bass Boost Real (Epicenter 50-80 Hz)
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Filtro real BiquadFilter + Compresor (incluido al exportar MP4)
+                    </p>
+                  </div>
+                </div>
+                <TouchToggle
+                  checked={config.bassBoostEnabled}
+                  label="Activar Bass Boost Real"
+                  onChange={(v) => onUpdateConfig('bassBoostEnabled', v)}
+                />
+              </div>
+
+              {config.bassBoostEnabled && (
+                <div className="space-y-3 pt-1">
+                  <TouchSlider
+                    label="Ganancia de bajo (+dB)"
+                    value={config.bassBoostGainDb}
+                    min={0}
+                    max={12}
+                    step={0.5}
+                    formatValue={(v) => `+${v.toFixed(1)} dB`}
+                    onChange={(v) => onUpdateConfig('bassBoostGainDb', v)}
+                  />
+                  <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
+                    <span className="text-sm font-semibold text-slate-200">
+                      Sub-bass Subwoofer Pump
+                    </span>
+                    <TouchToggle
+                      checked={config.bassBoostSubPump}
+                      label="Sub-bass Subwoofer Pump"
+                      onChange={(v) => onUpdateConfig('bassBoostSubPump', v)}
+                    />
+                  </div>
+                </div>
               )}
             </div>
 
@@ -613,7 +942,6 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
 
               {config.showSpeakers && (
                 <>
-                  {/* Quantity / Layout Selector */}
                   <div className="space-y-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
                       Cantidad y acomodo automático
@@ -651,7 +979,6 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                     )}
                   </div>
 
-                  {/* Upload Transparent PNG Button + Thumbnail */}
                   <div className="flex items-center gap-2">
                     <label className="flex min-h-[50px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-sky-400/50 bg-sky-500/10 px-3 py-2.5 text-sm font-bold text-sky-200 transition active:scale-[0.98]">
                       <Upload className="h-4 w-4 shrink-0" />
@@ -690,7 +1017,6 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                     ) : null}
                   </div>
 
-                  {/* Subwoofer Sliders */}
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <TouchSlider
                       label="Tamaño de bocinas"
@@ -801,6 +1127,44 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
               </div>
             </div>
 
+            {/* Tarjeta de Canción y Artista */}
+            <div className="space-y-3 rounded-2xl border border-sky-500/30 bg-slate-950/65 p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">
+                    Tarjeta de Canción y Artista
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Tarjeta translúcida inferior con ícono musical y tiempo
+                  </p>
+                </div>
+                <TouchToggle
+                  checked={config.showSongCard}
+                  label="Mostrar tarjeta de canción"
+                  onChange={(v) => onUpdateConfig('showSongCard', v)}
+                />
+              </div>
+
+              {config.showSongCard && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={config.songTitle}
+                    onChange={(e) => onUpdateConfig('songTitle', e.target.value)}
+                    placeholder="Título de la canción"
+                    className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-bold text-white outline-none focus:border-sky-400"
+                  />
+                  <input
+                    type="text"
+                    value={config.songArtist}
+                    onChange={(e) => onUpdateConfig('songArtist', e.target.value)}
+                    placeholder="Nombre del artista"
+                    className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-bold text-white outline-none focus:border-sky-400"
+                  />
+                </div>
+              )}
+            </div>
+
             {/* Center Transparent PNG Logo / Editable Text */}
             <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between gap-2">
@@ -837,7 +1201,6 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                 ) : null}
               </div>
 
-              {/* Center Mode Selector */}
               <div className="grid grid-cols-4 gap-1.5">
                 {(
                   [
@@ -924,7 +1287,51 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
 
         {activeTab === 'effects' && (
           <>
-            {/* Efectos Avee Player Reactivos (combinable with any wave style) */}
+            {/* Colorimetría Rápida */}
+            <div className="space-y-3 rounded-2xl border border-sky-500/30 bg-slate-950/65 p-4">
+              <div className="flex items-center gap-2">
+                <Palette className="h-5 w-5 text-sky-400" />
+                <h3 className="text-sm font-extrabold text-white">Colorimetría rápida</h3>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {COLOR_TINTS.map((t) => (
+                  <button
+                    key={t.value}
+                    type="button"
+                    onClick={() => onUpdateConfig('colorTint', t.value)}
+                    className={`min-h-[42px] rounded-xl text-xs font-bold transition ${
+                      config.colorTint === t.value
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'border border-slate-700 bg-slate-900 text-slate-300'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <TouchSlider
+                  label="Contraste"
+                  value={config.colorContrast}
+                  min={0.7}
+                  max={1.45}
+                  step={0.02}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateConfig('colorContrast', v)}
+                />
+                <TouchSlider
+                  label="Saturación"
+                  value={config.colorSaturation}
+                  min={0.4}
+                  max={1.6}
+                  step={0.02}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateConfig('colorSaturation', v)}
+                />
+              </div>
+            </div>
+
+            {/* Efectos Avee Player Reactivos */}
             <div className="space-y-4 rounded-2xl border border-cyan-500/35 bg-slate-950/70 p-4">
               <div className="flex items-center gap-2">
                 <Zap className="h-5 w-5 text-cyan-400" />
@@ -938,7 +1345,6 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                 </div>
               </div>
 
-              {/* 1. Espectro circular en logo */}
               <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-bold text-slate-100">
@@ -974,7 +1380,6 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                 )}
               </div>
 
-              {/* 2. Golpe de cámara (Bass Shake & Zoom) */}
               <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-bold text-slate-100">
@@ -999,7 +1404,6 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                 )}
               </div>
 
-              {/* 3. Partículas Avee (Chispas / Turbulencia) */}
               <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-bold text-slate-100">
@@ -1034,7 +1438,6 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                 )}
               </div>
 
-              {/* 4. Destello / Viñeta de pantalla */}
               <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-bold text-slate-100">
@@ -1070,7 +1473,6 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                 )}
               </div>
 
-              {/* 5. Pulso de logo (Bass Scale Pump) */}
               <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-bold text-slate-100">
@@ -1095,7 +1497,6 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                 )}
               </div>
 
-              {/* 6. RGB Split / Glitch en golpes fuertes */}
               <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 p-3">
                 <div>
                   <span className="text-sm font-bold text-slate-100">
@@ -1113,16 +1514,34 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
               </div>
             </div>
 
-            {/* Particles */}
+            {/* Particles with 4 Type Selector */}
             <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-extrabold text-white">Partículas flotantes</h3>
+                <h3 className="text-sm font-extrabold text-white">Partículas ambientales</h3>
                 <TouchToggle
                   checked={config.showParticles}
                   label="Mostrar partículas"
                   onChange={(v) => onUpdateConfig('showParticles', v)}
                 />
               </div>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {PARTICLE_TYPES.map((pt) => (
+                  <button
+                    key={pt.value}
+                    type="button"
+                    onClick={() => onUpdateConfig('particleType', pt.value)}
+                    className={`min-h-[40px] rounded-xl text-xs font-bold transition ${
+                      config.particleType === pt.value
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'border border-slate-700 bg-slate-900 text-slate-300'
+                    }`}
+                  >
+                    {pt.label}
+                  </button>
+                ))}
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <TouchSlider
                   label="Cantidad"

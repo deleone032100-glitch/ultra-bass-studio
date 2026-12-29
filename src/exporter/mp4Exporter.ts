@@ -1,7 +1,8 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { analyzeBassAtTime } from '../audio/bassAnalyzer';
-import { renderUltraBassFrame, VIDEO_HEIGHT, VIDEO_WIDTH } from '../renderer/canvasRenderer';
-import { ExportEnginePreference, StudioConfig } from '../types/studio';
+import { BassBoostSettings, createBassBoostChain } from '../audio/bassBoostDsp';
+import { renderUltraBassFrame } from '../renderer/canvasRenderer';
+import { ExportEnginePreference, getFormatDimensions, StudioConfig } from '../types/studio';
 
 const TARGET_SAMPLE_RATE = 48_000;
 const TARGET_CHANNELS = 2;
@@ -75,7 +76,11 @@ function pickBestMediaRecorderMime(): string | null {
   return null;
 }
 
-async function detectSupportedVideoCodec(fps: number): Promise<string | null> {
+async function detectSupportedVideoCodec(
+  fps: number,
+  width = 1080,
+  height = 1920
+): Promise<string | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
     return null;
   }
@@ -83,8 +88,8 @@ async function detectSupportedVideoCodec(fps: number): Promise<string | null> {
     try {
       const support = await VideoEncoder.isConfigSupported({
         codec,
-        width: VIDEO_WIDTH,
-        height: VIDEO_HEIGHT,
+        width,
+        height,
         bitrate: 6_500_000,
         framerate: fps,
       });
@@ -149,12 +154,14 @@ async function detectSupportedAacConfig(): Promise<AacEncoderConfigWithFormat | 
 
 /**
  * Resamples and trims the selected [offsetSec, offsetSec + durationSec] audio clip
- * strictly to 48000 Hz stereo (2 channels) via OfflineAudioContext for QuickTime/iPadOS Photos compatibility.
+ * strictly to 48000 Hz stereo (2 channels) via OfflineAudioContext, applying the exact
+ * Epicenter 50-80 Hz Bass Boost BiquadFilterNode + DynamicsCompressorNode chain if enabled.
  */
 async function resampleAndTrimTo48kStereo(
   sourceBuffer: AudioBuffer,
   offsetSec: number,
-  durationSec: number
+  durationSec: number,
+  bassBoost: BassBoostSettings
 ): Promise<AudioBuffer> {
   const safeDuration = Math.max(0.5, durationSec);
   const totalFrames = Math.max(AAC_FRAME_SAMPLES, Math.ceil(safeDuration * TARGET_SAMPLE_RATE));
@@ -174,7 +181,14 @@ async function resampleAndTrimTo48kStereo(
   // Guarantee mono sources upmix cleanly into both L and R channels
   src.channelCountMode = 'explicit';
   src.channelInterpretation = 'speakers';
-  src.connect(offlineCtx.destination);
+
+  if (bassBoost.enabled) {
+    const dsp = createBassBoostChain(offlineCtx, bassBoost);
+    src.connect(dsp.input);
+    dsp.output.connect(offlineCtx.destination);
+  } else {
+    src.connect(offlineCtx.destination);
+  }
 
   const safeOffset = Math.max(0, Math.min(sourceBuffer.duration, offsetSec));
   const available = Math.max(0, sourceBuffer.duration - safeOffset);
@@ -355,16 +369,26 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
 
   const durationSec = Math.max(1, config.clipDurationSeconds);
   const offsetSec = Math.max(0, config.audioStartOffsetSeconds);
+  const { width: outW, height: outH } = getFormatDimensions(config.videoFormat);
 
   // Step 1: ALWAYS normalize & trim the audio segment to 48000 Hz stereo via OfflineAudioContext
-  onProgress?.(0.02, 'Normalizando audio a 48 kHz estéreo (OfflineAudioContext)...');
-  const normalizedAudio48k = await resampleAndTrimTo48kStereo(
-    audioBuffer,
-    offsetSec,
-    durationSec
+  // applying the exact same Bass Boost DSP filter chain when enabled
+  onProgress?.(
+    0.02,
+    config.bassBoostEnabled
+      ? `Aplicando Bass Boost (+${config.bassBoostGainDb} dB) y normalizando a 48 kHz...`
+      : 'Normalizando audio a 48 kHz estéreo (OfflineAudioContext)...'
   );
+  const normalizedAudio48k = await resampleAndTrimTo48kStereo(audioBuffer, offsetSec, durationSec, {
+    enabled: config.bassBoostEnabled,
+    gainDb: config.bassBoostGainDb,
+    subPump: config.bassBoostSubPump,
+  });
 
-  const videoCodec = enginePreference !== 'mediarecorder' ? await detectSupportedVideoCodec(fps) : null;
+  const videoCodec =
+    enginePreference !== 'mediarecorder'
+      ? await detectSupportedVideoCodec(fps, outW, outH)
+      : null;
   const aacConfig = enginePreference !== 'mediarecorder' ? await detectSupportedAacConfig() : null;
 
   const useWebCodecs = Boolean(videoCodec && aacConfig);
@@ -465,10 +489,11 @@ async function exportWithWebCodecs(params: {
   const durationSec = Math.max(1, config.clipDurationSeconds);
   const offsetSec = Math.max(0, config.audioStartOffsetSeconds);
   const totalFrames = Math.round(durationSec * fps);
+  const { width: outW, height: outH } = getFormatDimensions(config.videoFormat);
 
   const canvas = document.createElement('canvas');
-  canvas.width = VIDEO_WIDTH;
-  canvas.height = VIDEO_HEIGHT;
+  canvas.width = outW;
+  canvas.height = outH;
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('No se pudo crear el lienzo 2D para exportar.');
 
@@ -477,8 +502,8 @@ async function exportWithWebCodecs(params: {
     target,
     video: {
       codec: 'avc',
-      width: VIDEO_WIDTH,
-      height: VIDEO_HEIGHT,
+      width: outW,
+      height: outH,
       frameRate: fps,
     },
     audio: {
@@ -504,8 +529,8 @@ async function exportWithWebCodecs(params: {
 
   videoEncoder.configure({
     codec: videoCodec,
-    width: VIDEO_WIDTH,
-    height: VIDEO_HEIGHT,
+    width: outW,
+    height: outH,
     bitrate: 6_500_000,
     framerate: fps,
   });
@@ -700,10 +725,11 @@ async function exportWithMediaRecorder(params: {
 
   const durationSec = Math.max(1, config.clipDurationSeconds);
   const offsetSec = Math.max(0, config.audioStartOffsetSeconds);
+  const { width: outW, height: outH } = getFormatDimensions(config.videoFormat);
 
   const canvas = document.createElement('canvas');
-  canvas.width = VIDEO_WIDTH;
-  canvas.height = VIDEO_HEIGHT;
+  canvas.width = outW;
+  canvas.height = outH;
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('No se pudo crear el lienzo 2D para exportar.');
 

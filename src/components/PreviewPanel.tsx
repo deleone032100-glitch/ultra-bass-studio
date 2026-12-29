@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   AlertTriangle,
   Download,
@@ -11,11 +11,12 @@ import {
   Volume2,
   XCircle,
 } from 'lucide-react';
-import { VIDEO_HEIGHT, VIDEO_WIDTH } from '../renderer/canvasRenderer';
 import { ExportCapabilities, ExportResult } from '../exporter/mp4Exporter';
+import { getFormatDimensions, StudioConfig } from '../types/studio';
 
 interface PreviewPanelProps {
   canvasRef: React.RefObject<HTMLCanvasElement>;
+  config: StudioConfig;
   isPlaying: boolean;
   hasAudio: boolean;
   audioLoading: boolean;
@@ -31,6 +32,7 @@ interface PreviewPanelProps {
   onTogglePlay: () => void;
   onRestart: () => void;
   onSeek: (sec: number) => void;
+  onMoveHeadlight: (side: 'left' | 'right', xPct: number, yPct: number) => void;
   onStartExport: () => void;
   onCancelExport: () => void;
   onShareResult: () => void;
@@ -46,6 +48,7 @@ function formatClock(sec: number): string {
 
 export const PreviewPanel: React.FC<PreviewPanelProps> = ({
   canvasRef,
+  config,
   isPlaying,
   hasAudio,
   audioLoading,
@@ -61,18 +64,55 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
   onTogglePlay,
   onRestart,
   onSeek,
+  onMoveHeadlight,
   onStartExport,
   onCancelExport,
   onShareResult,
   onDownloadResult,
 }) => {
+  const { width, height } = getFormatDimensions(config.videoFormat);
+  const isLandscape = config.videoFormat === '16:9';
+  const draggingHeadlightRef = useRef<'left' | 'right' | null>(null);
+
+  const getPointerPct = (clientX: number, clientY: number) => {
+    const el = canvasRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const xPct = Math.max(2, Math.min(98, ((clientX - rect.left) / rect.width) * 100));
+    const yPct = Math.max(5, Math.min(95, ((clientY - rect.top) / rect.height) * 100));
+    return { xPct, yPct };
+  };
+
+  const handlePointerDown = (side: 'left' | 'right', e: React.PointerEvent) => {
+    e.stopPropagation();
+    draggingHeadlightRef.current = side;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!draggingHeadlightRef.current) return;
+    e.stopPropagation();
+    const pos = getPointerPct(e.clientX, e.clientY);
+    if (pos) {
+      onMoveHeadlight(draggingHeadlightRef.current, Math.round(pos.xPct), Math.round(pos.yPct));
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    if (draggingHeadlightRef.current) {
+      e.stopPropagation();
+      draggingHeadlightRef.current = null;
+    }
+  };
+
   return (
-    <section className="flex flex-col items-center justify-between gap-4 rounded-3xl border border-slate-800/90 bg-slate-900/60 p-4 shadow-2xl backdrop-blur-md lg:h-full">
+    <section className="flex flex-col items-center justify-between gap-3 rounded-3xl border border-slate-800/90 bg-slate-900/60 p-4 shadow-2xl backdrop-blur-md lg:h-full">
       {/* Top status bar */}
       <div className="flex w-full items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1 text-xs font-bold tracking-wider text-sky-300">
-            9:16 • 1080×1920
+            {config.videoFormat} • {width}×{height}
           </span>
           {audioLoading ? (
             <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
@@ -96,16 +136,23 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
         </div>
       </div>
 
-      {/* 9:16 Live Preview Canvas Container */}
+      {/* Live Preview Canvas Container (adapts cleanly to 9:16 or 16:9) */}
       <div className="relative flex min-h-0 w-full flex-1 items-center justify-center py-0.5">
-        <div className="relative aspect-[9/16] h-[52vh] max-h-full max-w-full overflow-hidden rounded-[24px] border-2 border-slate-700/80 bg-black shadow-[0_0_40px_rgba(0,0,0,0.75)] lg:h-full">
+        <div
+          className={`relative overflow-hidden rounded-[22px] border-2 border-slate-700/80 bg-black shadow-[0_0_40px_rgba(0,0,0,0.75)] ${
+            isLandscape
+              ? 'aspect-video w-full max-w-full max-h-full'
+              : 'aspect-[9/16] h-[52vh] max-h-full max-w-full lg:h-full'
+          }`}
+        >
           <canvas
             ref={canvasRef}
-            width={VIDEO_WIDTH}
-            height={VIDEO_HEIGHT}
+            width={width}
+            height={height}
             onClick={onTogglePlay}
             className="h-full w-full cursor-pointer object-contain"
           />
+
           {!isPlaying && !isExporting && (
             <button
               type="button"
@@ -119,17 +166,53 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
               </span>
             </button>
           )}
+
+          {/* Direct iPad Touch Drag Handles for Left & Right Headlight Flares */}
+          {config.headlightsEnabled && !isExporting && (
+            <>
+              <div
+                onPointerDown={(e) => handlePointerDown('left', e)}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+                title="Arrastra el Faro Izquierdo"
+                style={{
+                  left: `${config.headlightLeftX}%`,
+                  top: `${config.headlightLeftY}%`,
+                  touchAction: 'none',
+                }}
+                className="absolute z-20 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-cyan-300 bg-slate-950/75 text-[10px] font-black text-cyan-200 shadow-lg active:cursor-grabbing active:scale-110"
+              >
+                L
+              </div>
+              <div
+                onPointerDown={(e) => handlePointerDown('right', e)}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+                title="Arrastra el Faro Derecho"
+                style={{
+                  left: `${config.headlightRightX}%`,
+                  top: `${config.headlightRightY}%`,
+                  touchAction: 'none',
+                }}
+                className="absolute z-20 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-cyan-300 bg-slate-950/75 text-[10px] font-black text-cyan-200 shadow-lg active:cursor-grabbing active:scale-110"
+              >
+                R
+              </div>
+            </>
+          )}
         </div>
       </div>
 
       {/* Playback Controls & Scrubber */}
-      <div className="w-full space-y-3">
+      <div className="w-full space-y-2.5">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={onTogglePlay}
             disabled={!hasAudio || audioLoading || isExporting}
-            className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl bg-sky-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-lg shadow-sky-500/25 transition active:scale-[0.98] disabled:opacity-40"
+            className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl bg-sky-500 px-4 py-2 text-sm font-extrabold text-slate-950 shadow-lg shadow-sky-500/25 transition active:scale-[0.98] disabled:opacity-40"
           >
             {isPlaying ? (
               <>
@@ -149,7 +232,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
             onClick={onRestart}
             disabled={!hasAudio || isExporting}
             aria-label="Reiniciar al inicio del clip"
-            className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-2xl border border-slate-700 bg-slate-800/80 text-slate-200 transition active:scale-95 disabled:opacity-40"
+            className="flex min-h-[46px] min-w-[46px] items-center justify-center rounded-2xl border border-slate-700 bg-slate-800/80 text-slate-200 transition active:scale-95 disabled:opacity-40"
           >
             <RotateCcw className="h-5 w-5" />
           </button>
@@ -169,22 +252,24 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
           />
           <div className="flex justify-between font-mono text-xs font-bold text-slate-400">
             <span>{formatClock(clipTime)}</span>
-            <span className="text-sky-300">Restante: {formatClock(Math.ceil(Math.max(0, clipDuration - clipTime)))}</span>
+            <span className="text-sky-300">
+              Restante: {formatClock(Math.ceil(Math.max(0, clipDuration - clipTime)))}
+            </span>
             <span>{formatClock(clipDuration)}</span>
           </div>
         </div>
 
         {/* Export Section */}
-        <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-950/75 p-3">
+        <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3">
           {!isExporting ? (
             <button
               type="button"
               onClick={onStartExport}
               disabled={!hasAudio || audioLoading}
-              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 to-cyan-300 px-4 py-3 text-sm font-black uppercase tracking-wide text-slate-950 shadow-lg shadow-sky-500/20 transition active:scale-[0.98] disabled:opacity-40"
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 to-cyan-300 px-4 py-2.5 text-sm font-black uppercase tracking-wide text-slate-950 shadow-lg shadow-sky-500/20 transition active:scale-[0.98] disabled:opacity-40"
             >
               <Film className="h-5 w-5" />
-              Exportar Video MP4 ({clipDuration}s)
+              Exportar Video MP4 ({config.videoFormat} • {clipDuration}s)
             </button>
           ) : (
             <div className="space-y-2">
@@ -258,7 +343,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
                 <button
                   type="button"
                   onClick={onShareResult}
-                  className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-emerald-400 px-3 py-2 text-xs font-black text-slate-950 active:scale-95"
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-400 px-3 py-2 text-xs font-black text-slate-950 active:scale-95"
                 >
                   <Share className="h-4 w-4" />
                   Guardar en Fotos / Compartir
@@ -266,7 +351,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
                 <button
                   type="button"
                   onClick={onDownloadResult}
-                  className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-slate-900 px-3 py-2 text-xs font-bold text-emerald-200 active:scale-95"
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-slate-900 px-3 py-2 text-xs font-bold text-emerald-200 active:scale-95"
                 >
                   <Download className="h-4 w-4" />
                   Descargar a Archivos
