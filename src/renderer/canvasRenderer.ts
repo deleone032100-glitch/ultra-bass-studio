@@ -323,23 +323,53 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   ctx.fillRect(0, 0, W, H);
 
   // =========================================================================
-  // 1. BACKGROUND LAYER (9:16 object-cover + bass pump + cinematic vignette)
+  // 1. BACKGROUND LAYER (9:16 object-cover + bass pump + optional Camera Shake & RGB Glitch)
   // =========================================================================
   if (backgroundImg && backgroundImg.naturalWidth > 0 && backgroundImg.naturalHeight > 0) {
     const imgW = backgroundImg.naturalWidth;
     const imgH = backgroundImg.naturalHeight;
     const scaleBase = Math.max(W / imgW, H / imgH);
+
+    // Bass Shake & Zoom: triggers ONLY when bass exceeds bassThreshold (metrics.bassPunch > 0)
+    const shakeFactor = config.fxCameraShake ? metrics.bassPunch * config.fxCameraShakeIntensity : 0;
+    const shakeZoom = shakeFactor * 0.055;
+    const shakeX = Math.sin(frameIndex * 3.7) * shakeFactor * 16;
+    const shakeY = Math.cos(frameIndex * 4.3) * shakeFactor * 12;
+    const shakeRot = Math.sin(frameIndex * 2.9) * shakeFactor * 0.014;
+
     const dynamicScale =
       config.backgroundZoom +
       metrics.bassPunch * config.backgroundBassPump +
-      Math.min(0.015, metrics.bassEnergy * config.backgroundBassPump * 0.25);
+      Math.min(0.015, metrics.bassEnergy * config.backgroundBassPump * 0.25) +
+      shakeZoom;
 
     const drawW = imgW * scaleBase * dynamicScale;
     const drawH = imgH * scaleBase * dynamicScale;
     const drawX = (W - drawW) * (config.backgroundPositionX / 100);
     const drawY = (H - drawH) * (config.backgroundPositionY / 100);
 
+    ctx.save();
+    ctx.translate(W / 2 + shakeX, H / 2 + shakeY);
+    if (shakeRot !== 0) ctx.rotate(shakeRot);
+    ctx.translate(-W / 2, -H / 2);
     ctx.drawImage(backgroundImg, drawX, drawY, drawW, drawH);
+
+    // Optional RGB Split / Glitch on hardest bass hits (zero getImageData overhead)
+    if (config.fxRgbGlitch && metrics.bassPunch > 0.35) {
+      const glitchMag = ((metrics.bassPunch - 0.35) / 0.65) * 18;
+      const shiftX = Math.sin(frameIndex * 5.1) * glitchMag + (glitchMag > 4 ? 7 : 0);
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.28;
+      ctx.drawImage(backgroundImg, drawX + shiftX, drawY, drawW, drawH);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.drawImage(backgroundImg, drawX - shiftX, drawY, drawW, drawH);
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.22)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+    ctx.restore();
 
     if (metrics.bassPunch > 0.15) {
       ctx.fillStyle = `rgba(255, 255, 255, ${(metrics.bassPunch * 0.045).toFixed(4)})`;
@@ -366,7 +396,7 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   ctx.fillRect(0, 0, W, H);
 
   // =========================================================================
-  // 2. FLOATING BLURRED WHITE PARTICLES
+  // 2. FLOATING BLURRED WHITE PARTICLES + AVEE TURBULENCE SPARKS
   // =========================================================================
   if (config.showParticles && config.particleCount > 0) {
     const particles = getParticles(config.particleCount);
@@ -400,11 +430,15 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
     ctx.globalAlpha = 1;
   }
 
+  if (config.fxAveeParticles && config.fxAveeParticleCount > 0) {
+    drawAveeTurbulenceParticles(ctx, config, metrics, clipTimeSec, W, H);
+  }
+
   // =========================================================================
-  // 3. GLOWING HORIZONTAL BASS WAVEFORM
+  // 3. GLOWING HORIZONTAL BASS WAVEFORM / ARCOS AVEE
   // =========================================================================
   if (config.showWaveform) {
-    drawWaveformLayer(ctx, config, metrics, clipTimeSec, W, H);
+    drawWaveformLayer(ctx, config, metrics, clipTimeSec, clipDurationSec, W, H);
   }
 
   // =========================================================================
@@ -415,9 +449,20 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   }
 
   // =========================================================================
-  // 5. TOP VIBRATING CAPSULE + CENTER TRANSPARENT PNG LOGO / EDITABLE TEXT
+  // 5. CIRCULAR LOGO SPECTRUM + TOP CAPSULE + CENTER LOGO / TEXT
   // =========================================================================
+  if (config.fxCircularSpectrum) {
+    drawCircularLogoSpectrum(ctx, config, metrics, W, H);
+  }
+
   drawBrandOverlayLayer(ctx, config, metrics, logoImg, frameIndex, W, H);
+
+  // =========================================================================
+  // 5b. AVEE FLOATING PLAYER & BOTTOM WAVE (drawn above logo so always crisp & visible)
+  // =========================================================================
+  if (config.showWaveform && config.waveStyle === 'avee_arches') {
+    drawAveePlayerAndBottomWave(ctx, config, metrics, clipTimeSec, clipDurationSec, W, H);
+  }
 
   // =========================================================================
   // 6. INDEPENDENT LED BASS VU METER (Dual horizontal segmented LED rows + dB)
@@ -431,6 +476,13 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   // =========================================================================
   if (config.showCountdown) {
     drawCountdownLayer(ctx, config, metrics, clipTimeSec, clipDurationSec, W, H);
+  }
+
+  // =========================================================================
+  // 8. SCREEN FLASH / NEON EDGE VIGNETTE (Beat-synced glow)
+  // =========================================================================
+  if (config.fxScreenFlash && (metrics.bassPunch > 0.05 || metrics.bassEnergy > 0.15)) {
+    drawScreenFlashVignette(ctx, config, metrics, W, H);
   }
 
   ctx.restore();
@@ -650,7 +702,11 @@ function drawOsciloscopioSplit(
   ctx.restore();
 }
 
-function drawWaveformLayer(
+/**
+ * Effect: "Partículas Avee (Chispas / Turbulencia)" — Luminous spark particles that surge upward
+ * and outward with turbulence accelerated by sub-bass beats.
+ */
+function drawAveeTurbulenceParticles(
   ctx: CanvasRenderingContext2D,
   config: StudioConfig,
   metrics: BassFrameMetrics,
@@ -658,9 +714,384 @@ function drawWaveformLayer(
   W: number,
   H: number
 ): void {
+  const count = Math.min(180, Math.max(0, Math.round(config.fxAveeParticleCount)));
+  const particles = getParticles(count);
+  const sprite = getBokehSprite(false);
+  const speed = config.fxAveeParticleSpeed;
+
+  // Non-linear beat surge: particles jump forward when sub-bass hits
+  const surge = metrics.bassEnergy * 1.45 + metrics.bassPunch * 2.2;
+  const effectiveTime = clipTimeSec * speed * (1 + surge * 0.45);
+  const turb = 1 + metrics.bassPunch * 1.65;
+  const margin = 45;
+  const wrapH = H + margin * 2;
+  const wrapW = W + margin * 2;
+
+  ctx.save();
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    const rawY = p.y0 - effectiveTime * (p.vy * 1.55) * p.depth;
+    const y = ((((rawY + margin) % wrapH) + wrapH) % wrapH) - margin;
+
+    const swirl = Math.sin(clipTimeSec * p.swayFreq * 2.2 + p.phase) * p.swayAmp * turb;
+    const rawX = p.x0 + effectiveTime * p.vx * 1.6 + swirl;
+    const x = ((((rawX + margin) % wrapW) + wrapW) % wrapW) - margin;
+
+    const alpha = Math.min(1, (0.35 + metrics.bassPunch * 0.65) * p.depth);
+    const r = p.radius * (1.2 + metrics.bassPunch * 0.75);
+
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+  }
+  ctx.restore();
+}
+
+/**
+ * Effect: "Espectro circular en logo" — Ring of radial spectrum bars around the center logo
+ * jumping outward with bass frequency bands.
+ */
+function drawCircularLogoSpectrum(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  W: number,
+  H: number
+): void {
+  const cx = W / 2;
+  const cy = H / 2 + config.logoOffsetY;
+  const radius = config.fxCircularRadius;
+  const maxBarH = config.fxCircularBarHeight;
+  const barCount = 56;
+  const bins = metrics.spectrumBins;
+  const color = config.waveColor || '#FFFFFF';
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.lineCap = 'round';
+  ctx.shadowColor = config.accentColor || '#38BDF8';
+  ctx.shadowBlur = 14 + metrics.bassPunch * 18;
+
+  for (let i = 0; i < barCount; i++) {
+    const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
+    // Mirror spectrum symmetrically around left & right halves
+    const symIdx = i < barCount / 2 ? i : barCount - 1 - i;
+    const binIdx = Math.min(bins.length - 1, Math.floor((symIdx / (barCount / 2)) * bins.length));
+    const energy = Math.min(1.25, bins[binIdx] ?? 0);
+    const barLen = 6 + energy * maxBarH;
+
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const x1 = cos * radius;
+    const y1 = sin * radius;
+    const x2 = cos * (radius + barLen);
+    const y2 = sin * (radius + barLen);
+
+    ctx.strokeStyle = i % 2 === 0 ? color : config.accentColor || '#7dd3fc';
+    ctx.globalAlpha = 0.45 + Math.min(0.55, energy * 0.55);
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Effect: "Destello / Viñeta de pantalla" — Neon edge glow & subtle flash blinking to the bass beat.
+ */
+function drawScreenFlashVignette(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  W: number,
+  H: number
+): void {
+  const intensity = Math.min(1, metrics.bassPunch * 0.85 + metrics.bassEnergy * 0.25);
+  const alpha = Math.min(0.85, config.fxScreenFlashOpacity * intensity);
+  if (alpha <= 0.01) return;
+
+  const flashColor = config.fxScreenFlashColor || '#38BDF8';
+  ctx.save();
+  // Subtle full-screen flash
+  ctx.globalAlpha = alpha * 0.24;
+  ctx.fillStyle = flashColor;
+  ctx.fillRect(0, 0, W, H);
+
+  // Strong neon edge vignette glow
+  const edgeGrad = ctx.createRadialGradient(W / 2, H / 2, W * 0.28, W / 2, H / 2, H * 0.62);
+  edgeGrad.addColorStop(0, 'rgba(0,0,0,0)');
+  edgeGrad.addColorStop(0.7, 'rgba(0,0,0,0)');
+  edgeGrad.addColorStop(1, flashColor);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = edgeGrad;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
+/**
+ * Style: "Arcos + Reproductor Avee" — Part 1: Side segmented parenthesis arcs ( )
+ */
+function drawAveeArches(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  W: number,
+  H: number
+): void {
+  if (!config.aveeShowArches) return;
+
+  const centerY = (H * config.waveVerticalPosition) / 100;
+  const color = config.waveColor || '#FFFFFF';
+  const glowColor = config.accentColor || '#38BDF8';
+  const dynamicGlow = config.waveGlow * (0.85 + metrics.bassPunch * 0.65);
+
+  const segCount = Math.max(10, Math.min(24, Math.round(config.aveeArchSegments)));
+  const archSpread = W * 0.43 * (config.aveeArchSeparation / 100);
+  const archRadius = 310;
+  const archSpanRad = Math.PI * 0.62; // ~112 deg parenthesis curve
+  const gapRad = 0.022;
+  const segRad = (archSpanRad - gapRad * (segCount - 1)) / segCount;
+
+  // Bass level drives how many segments light up from bottom to top
+  const level = Math.min(1, metrics.bassEnergy * 0.68 + metrics.bassPunch * 0.45);
+  const litSegments = Math.max(1, Math.round(level * segCount));
+
+  const drawArch = (isRight: boolean) => {
+    const pivotX = isRight
+      ? W / 2 + archSpread - archRadius * 0.45
+      : W / 2 - archSpread + archRadius * 0.45;
+    const pivotY = centerY - 25;
+
+    for (let i = 0; i < segCount; i++) {
+      // i=0 at bottom, i=segCount-1 at top so bars rise from bottom to top
+      const u = i / (segCount - 1);
+      const startA = isRight
+        ? archSpanRad / 2 - i * (segRad + gapRad) - segRad
+        : Math.PI - archSpanRad / 2 + i * (segRad + gapRad);
+      const endA = startA + segRad;
+
+      const isLit = i < litSegments;
+      const binVal = metrics.spectrumBins[Math.min(31, i)] ?? 0;
+      const segThickness = isLit ? 22 + binVal * 10 : 18;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pivotX, pivotY, archRadius + segThickness / 2, startA, endA);
+      ctx.arc(pivotX, pivotY, archRadius - segThickness / 2, endA, startA, true);
+      ctx.closePath();
+
+      if (isLit) {
+        ctx.fillStyle = u > 0.72 ? '#e0f2fe' : color;
+        ctx.shadowColor = u > 0.6 ? glowColor : color;
+        ctx.shadowBlur = Math.max(8, dynamicGlow * 0.9);
+        ctx.globalAlpha = 0.95;
+      } else {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.globalAlpha = 0.65;
+      }
+      ctx.fill();
+
+      if (isLit) {
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  };
+
+  drawArch(false);
+  drawArch(true);
+}
+
+/**
+ * Style: "Arcos + Reproductor Avee" — Part 2: Floating center player (4 buttons, progress bar, timer)
+ * + active bottom horizontal waveform between both arcs.
+ */
+function drawAveePlayerAndBottomWave(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  clipTimeSec: number,
+  clipDurationSec: number,
+  W: number,
+  H: number
+): void {
+  const centerY = (H * config.waveVerticalPosition) / 100;
+  const color = config.waveColor || '#FFFFFF';
+  const glowColor = config.accentColor || '#38BDF8';
+  const dynamicGlow = config.waveGlow * (0.85 + metrics.bassPunch * 0.65);
+
+  // 2. FLOATING CENTRAL AVEE PLAYER (4 mini buttons + progress bar + digital timer)
+  if (config.aveeShowPlayer) {
+    const playerY = centerY + 35;
+    const btnSize = 56;
+    const btnGap = 14;
+    const totalBtnsW = btnSize * 4 + btnGap * 3;
+    const startBtnX = W / 2 - totalBtnsW / 2;
+    const btnY = playerY - 64;
+
+    const drawMiniBtn = (idx: number, drawIcon: (bx: number, by: number) => void) => {
+      const bx = startBtnX + idx * (btnSize + btnGap);
+      ctx.save();
+      drawRoundedRectPath(ctx, bx, btnY, btnSize, btnSize, 13);
+      ctx.fillStyle = 'rgba(6, 10, 20, 0.82)';
+      ctx.fill();
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = 12 + metrics.bassPunch * 12;
+      ctx.stroke();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#FFFFFF';
+      drawIcon(bx + btnSize / 2, btnY + btnSize / 2);
+      ctx.restore();
+    };
+
+    // [🔁] Loop / Repeat icon
+    drawMiniBtn(0, (cx, cy) => {
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 11, -Math.PI * 0.8, Math.PI * 0.6);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx + 9, cy - 11);
+      ctx.lineTo(cx + 15, cy - 7);
+      ctx.lineTo(cx + 8, cy - 3);
+      ctx.fill();
+    });
+
+    // [◀◀] Rewind icon
+    drawMiniBtn(1, (cx, cy) => {
+      for (const ox of [-6, 4]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + ox - 7, cy);
+        ctx.lineTo(cx + ox + 4, cy - 8);
+        ctx.lineTo(cx + ox + 4, cy + 8);
+        ctx.closePath();
+        ctx.fill();
+      }
+    });
+
+    // [⏸] Pause icon
+    drawMiniBtn(2, (cx, cy) => {
+      ctx.fillRect(cx - 8, cy - 10, 5.5, 20);
+      ctx.fillRect(cx + 2.5, cy - 10, 5.5, 20);
+    });
+
+    // [▶▶] Fast-forward icon
+    drawMiniBtn(3, (cx, cy) => {
+      for (const ox of [-4, 6]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + ox + 7, cy);
+        ctx.lineTo(cx + ox - 4, cy - 8);
+        ctx.lineTo(cx + ox - 4, cy + 8);
+        ctx.closePath();
+        ctx.fill();
+      }
+    });
+
+    // Progress bar + scrubber dot
+    const safeDur = Math.max(1, clipDurationSec);
+    const elapsed = Math.min(safeDur, Math.max(0, clipTimeSec));
+    const progress = elapsed / safeDur;
+    const barW = 480;
+    const barH = 8;
+    const barX = (W - barW) / 2;
+    const barY = playerY + 12;
+
+    ctx.save();
+    drawRoundedRectPath(ctx, barX, barY, barW, barH, barH / 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.fill();
+
+    const fillW = Math.max(barH, barW * progress);
+    drawRoundedRectPath(ctx, barX, barY, fillW, barH, barH / 2);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.shadowColor = glowColor;
+    ctx.shadowBlur = 12;
+    ctx.fill();
+
+    const dotX = barX + barW * progress;
+    const dotY = barY + barH / 2;
+    ctx.beginPath();
+    ctx.arc(dotX, dotY, 11 + metrics.bassPunch * 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.shadowColor = '#FFFFFF';
+    ctx.shadowBlur = 16;
+    ctx.fill();
+    ctx.restore();
+
+    // Digital elapsed time counter (e.g. 00:21) synced in preview & export
+    const timeText = formatMMSS(elapsed);
+    ctx.save();
+    ctx.font = "800 32px 'JetBrains Mono', ui-monospace, 'Courier New', monospace";
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
+    ctx.shadowBlur = 14;
+    ctx.fillText(timeText, W / 2, barY + 42);
+    ctx.restore();
+  }
+
+  // 3. BOTTOM ACTIVE WAVEFORM BETWEEN ARCHES
+  if (config.aveeShowBottomWave) {
+    const waveY = centerY + 195;
+    const halfSpan = Math.min(W * 0.36, W * 0.43 * (config.aveeArchSeparation / 100) - 55);
+    const x0 = Math.max(70, W / 2 - halfSpan);
+    const x1 = Math.min(W - 70, W / 2 + halfSpan);
+    const osc = metrics.oscilloscopePoints;
+    const n = osc.length;
+    const pts: Point[] = [];
+    const amp = config.waveAmplitude * 0.72;
+
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      const x = x0 + t * (x1 - x0);
+      const taper = Math.pow(Math.sin(t * Math.PI), 0.65);
+      const y = waveY + osc[i] * amp * taper;
+      pts.push({ x, y });
+    }
+
+    const fadeGrad = createHorizontalFadeGradient(ctx, x0, x1, color, 0.16);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.strokeStyle = fadeGrad;
+    ctx.lineWidth = config.waveStrokeWidth;
+    ctx.shadowColor = glowColor;
+    ctx.shadowBlur = Math.max(4, dynamicGlow);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawWaveformLayer(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  clipTimeSec: number,
+  _clipDurationSec: number,
+  W: number,
+  H: number
+): void {
   const centerY = (H * config.waveVerticalPosition) / 100;
 
-  // Dispatch new specialized styles first
+  // Dispatch specialized styles first
+  if (config.waveStyle === 'avee_arches') {
+    drawAveeArches(ctx, config, metrics, W, H);
+    return;
+  }
   if (config.waveStyle === 'epicenter_pulse') {
     drawPulsoEpicenter(ctx, config, metrics, clipTimeSec, W, centerY);
     return;
@@ -1189,14 +1620,18 @@ function drawBrandOverlayLayer(
       config.centerMode === 'both' ||
       (config.centerMode === 'logo' && !hasLogo);
 
+    const pumpMult = config.fxLogoPump ? config.fxLogoPumpStrength : 0;
     const syncExtraPulse = config.logoSyncGlow ? bassPunch * 0.045 + Math.min(0.02, bassEnergy * 0.015) : 0;
+    const fxPumpScale = pumpMult * (bassPunch * 0.14 + Math.min(0.04, bassEnergy * 0.03));
     const dynamicScale =
       1 +
       bassPunch * config.logoBassPulse +
       Math.min(0.025, bassEnergy * config.logoBassPulse * 0.25) +
-      syncExtraPulse;
+      syncExtraPulse +
+      fxPumpScale;
     const syncGlowBoost = config.logoSyncGlow ? 12 + bassPunch * 28 + Math.min(14, bassEnergy * 10) : 0;
-    const dynamicGlow = config.logoGlow * (0.85 + bassPunch * 0.65) + syncGlowBoost;
+    const fxPumpGlow = pumpMult * (bassPunch * 26 + Math.min(14, bassEnergy * 10));
+    const dynamicGlow = config.logoGlow * (0.85 + bassPunch * 0.65) + syncGlowBoost + fxPumpGlow;
 
     ctx.save();
     ctx.translate(W / 2, H / 2 + config.logoOffsetY);

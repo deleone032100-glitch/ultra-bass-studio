@@ -18,6 +18,8 @@ export interface BassFrameMetrics {
   envelopePoints: number[];
   /** Crisp time-domain PCM oscilloscope points in [-1, 1] (for Osciloscopio Split) */
   oscilloscopePoints: number[];
+  /** Normalized 32-band bass-focused spectrum [0..1.3] for radial & arch meters */
+  spectrumBins: number[];
 }
 
 export interface BassAnalysisConfig {
@@ -234,6 +236,7 @@ export const EMPTY_METRICS: BassFrameMetrics = {
   wavePoints: new Array(96).fill(0),
   envelopePoints: new Array(96).fill(0),
   oscilloscopePoints: new Array(96).fill(0),
+  spectrumBins: new Array(32).fill(0),
 };
 
 /**
@@ -261,6 +264,7 @@ export function analyzeBassAtTime(
       wavePoints: new Array(pointCount).fill(0),
       envelopePoints: new Array(pointCount).fill(0),
       oscilloscopePoints: new Array(pointCount).fill(0),
+      spectrumBins: new Array(32).fill(0),
     };
   }
 
@@ -493,6 +497,16 @@ export function analyzeBassAtTime(
     oscilloscopePoints = nextOsc;
   }
 
+  const spectrumBins = new Array<number>(32);
+  for (let i = 0; i < 32; i++) {
+    // Emphasize low bins when bassFocus is high
+    const srcIdx = Math.min(
+      SPECTRUM_BINS - 1,
+      Math.floor((i / 31) * (SPECTRUM_BINS * (1 - bassFocus * 0.55)))
+    );
+    spectrumBins[i] = Math.min(1.4, spectrum[srcIdx] * (sensitivity / 1.55));
+  }
+
   return {
     bassEnergy,
     bassPunch,
@@ -506,5 +520,6 @@ export function analyzeBassAtTime(
     wavePoints: smoothedWave,
     envelopePoints: smoothedEnv,
     oscilloscopePoints,
+    spectrumBins,
   };
 }

@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   Activity,
   BarChart3,
+  ChevronDown,
+  ChevronUp,
   Image as ImageIcon,
   Music,
   Sliders,
@@ -10,6 +12,7 @@ import {
   Trash2,
   Type,
   Upload,
+  Zap,
 } from 'lucide-react';
 import {
   CenterMode,
@@ -53,6 +56,7 @@ const WAVE_STYLES: Array<{ value: WaveStyle; label: string; desc: string }> = [
   { value: 'continuous', label: 'Continua', desc: 'Línea horizontal clásica' },
   { value: 'epicenter_pulse', label: 'Pulso Epicenter', desc: 'Curva suave sub-bajos' },
   { value: 'oscilloscope_split', label: 'Osciloscopio Split', desc: 'Alas eléctricas + hueco' },
+  { value: 'avee_arches', label: 'Arcos + Reproductor Avee', desc: 'Arcos ( ) + controles' },
 ];
 
 const SPEAKER_LAYOUTS: Array<{ value: SpeakerLayout; label: string }> = [
@@ -109,6 +113,7 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
   onResetDefaults,
 }) => {
   const [activeTab, setActiveTab] = useState<TabKey>('wave');
+  const [aveePanelOpen, setAveePanelOpen] = useState(true);
 
   const maxOffset = Math.max(0, Math.floor(audioTotalDuration > 5 ? audioTotalDuration - 5 : 180));
 
@@ -439,7 +444,8 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                     </div>
 
                     {config.waveStyle !== 'epicenter_pulse' &&
-                      config.waveStyle !== 'oscilloscope_split' && (
+                      config.waveStyle !== 'oscilloscope_split' &&
+                      config.waveStyle !== 'avee_arches' && (
                         <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
                           <span className="text-sm font-semibold text-slate-200">
                             Picos verticales en golpes fuertes
@@ -453,6 +459,87 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                       )}
                   </div>
                 </>
+              )}
+            </div>
+
+            {/* Collapsible Card: Ajustes de Arcos y Reproductor Avee */}
+            <div className="rounded-2xl border border-cyan-500/35 bg-slate-950/65 p-4">
+              <button
+                type="button"
+                onClick={() => setAveePanelOpen((o) => !o)}
+                className="flex w-full items-center justify-between gap-2 text-left"
+              >
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">
+                    Ajustes de Arcos y Reproductor Avee
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Arcos laterales ( ), reproductor flotante y onda inferior
+                  </p>
+                </div>
+                {aveePanelOpen ? (
+                  <ChevronUp className="h-5 w-5 text-cyan-300" />
+                ) : (
+                  <ChevronDown className="h-5 w-5 text-slate-400" />
+                )}
+              </button>
+
+              {aveePanelOpen && (
+                <div className="mt-4 space-y-3 border-t border-slate-800/80 pt-3">
+                  <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
+                    <span className="text-sm font-semibold text-slate-200">
+                      Mostrar arcos laterales ( )
+                    </span>
+                    <TouchToggle
+                      checked={config.aveeShowArches}
+                      label="Mostrar arcos laterales"
+                      onChange={(v) => onUpdateConfig('aveeShowArches', v)}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <TouchSlider
+                      label="Separación de arcos"
+                      value={config.aveeArchSeparation}
+                      min={30}
+                      max={98}
+                      step={1}
+                      unit="%"
+                      onChange={(v) => onUpdateConfig('aveeArchSeparation', v)}
+                    />
+                    <TouchSlider
+                      label="Número de segmentos"
+                      value={config.aveeArchSegments}
+                      min={10}
+                      max={24}
+                      step={1}
+                      unit=" bloques"
+                      onChange={(v) => onUpdateConfig('aveeArchSegments', v)}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
+                    <span className="text-sm font-semibold text-slate-200">
+                      Mostrar reproductor central
+                    </span>
+                    <TouchToggle
+                      checked={config.aveeShowPlayer}
+                      label="Mostrar reproductor central"
+                      onChange={(v) => onUpdateConfig('aveeShowPlayer', v)}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
+                    <span className="text-sm font-semibold text-slate-200">
+                      Mostrar onda inferior
+                    </span>
+                    <TouchToggle
+                      checked={config.aveeShowBottomWave}
+                      label="Mostrar onda inferior"
+                      onChange={(v) => onUpdateConfig('aveeShowBottomWave', v)}
+                    />
+                  </div>
+                </div>
               )}
             </div>
 
@@ -837,6 +924,195 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
 
         {activeTab === 'effects' && (
           <>
+            {/* Efectos Avee Player Reactivos (combinable with any wave style) */}
+            <div className="space-y-4 rounded-2xl border border-cyan-500/35 bg-slate-950/70 p-4">
+              <div className="flex items-center gap-2">
+                <Zap className="h-5 w-5 text-cyan-400" />
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">
+                    Efectos Avee Player Reactivos
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Combínalos con cualquier estilo de onda (usa Foco en bajos, Sensibilidad y Umbral)
+                  </p>
+                </div>
+              </div>
+
+              {/* 1. Espectro circular en logo */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-100">
+                    1. Espectro circular en logo
+                  </span>
+                  <TouchToggle
+                    checked={config.fxCircularSpectrum}
+                    label="Espectro circular en logo"
+                    onChange={(v) => onUpdateConfig('fxCircularSpectrum', v)}
+                  />
+                </div>
+                {config.fxCircularSpectrum && (
+                  <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                    <TouchSlider
+                      label="Radio"
+                      value={config.fxCircularRadius}
+                      min={110}
+                      max={360}
+                      step={5}
+                      unit="px"
+                      onChange={(v) => onUpdateConfig('fxCircularRadius', v)}
+                    />
+                    <TouchSlider
+                      label="Altura de barras"
+                      value={config.fxCircularBarHeight}
+                      min={25}
+                      max={200}
+                      step={5}
+                      unit="px"
+                      onChange={(v) => onUpdateConfig('fxCircularBarHeight', v)}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Golpe de cámara (Bass Shake & Zoom) */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-100">
+                    2. Golpe de cámara (Bass Shake & Zoom)
+                  </span>
+                  <TouchToggle
+                    checked={config.fxCameraShake}
+                    label="Golpe de cámara"
+                    onChange={(v) => onUpdateConfig('fxCameraShake', v)}
+                  />
+                </div>
+                {config.fxCameraShake && (
+                  <TouchSlider
+                    label="Intensidad"
+                    value={config.fxCameraShakeIntensity}
+                    min={0.1}
+                    max={2}
+                    step={0.05}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) => onUpdateConfig('fxCameraShakeIntensity', v)}
+                  />
+                )}
+              </div>
+
+              {/* 3. Partículas Avee (Chispas / Turbulencia) */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-100">
+                    3. Partículas Avee (Chispas / Turbulencia)
+                  </span>
+                  <TouchToggle
+                    checked={config.fxAveeParticles}
+                    label="Partículas Avee"
+                    onChange={(v) => onUpdateConfig('fxAveeParticles', v)}
+                  />
+                </div>
+                {config.fxAveeParticles && (
+                  <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                    <TouchSlider
+                      label="Cantidad"
+                      value={config.fxAveeParticleCount}
+                      min={15}
+                      max={160}
+                      step={5}
+                      onChange={(v) => onUpdateConfig('fxAveeParticleCount', v)}
+                    />
+                    <TouchSlider
+                      label="Velocidad"
+                      value={config.fxAveeParticleSpeed}
+                      min={0.3}
+                      max={3}
+                      step={0.1}
+                      unit="x"
+                      onChange={(v) => onUpdateConfig('fxAveeParticleSpeed', v)}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Destello / Viñeta de pantalla */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-100">
+                    4. Destello / Viñeta de pantalla
+                  </span>
+                  <TouchToggle
+                    checked={config.fxScreenFlash}
+                    label="Destello / Viñeta de pantalla"
+                    onChange={(v) => onUpdateConfig('fxScreenFlash', v)}
+                  />
+                </div>
+                {config.fxScreenFlash && (
+                  <div className="space-y-3 pt-1">
+                    <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                      <span className="text-xs font-semibold text-slate-200">Color del destello</span>
+                      <input
+                        type="color"
+                        value={config.fxScreenFlashColor}
+                        onChange={(e) => onUpdateConfig('fxScreenFlashColor', e.target.value)}
+                        className="h-8 w-12 cursor-pointer rounded border border-slate-700 bg-transparent"
+                      />
+                    </div>
+                    <TouchSlider
+                      label="Opacidad flash"
+                      value={config.fxScreenFlashOpacity}
+                      min={0.05}
+                      max={0.85}
+                      step={0.05}
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) => onUpdateConfig('fxScreenFlashOpacity', v)}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* 5. Pulso de logo (Bass Scale Pump) */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-100">
+                    5. Pulso de logo (Bass Scale Pump)
+                  </span>
+                  <TouchToggle
+                    checked={config.fxLogoPump}
+                    label="Pulso de logo"
+                    onChange={(v) => onUpdateConfig('fxLogoPump', v)}
+                  />
+                </div>
+                {config.fxLogoPump && (
+                  <TouchSlider
+                    label="Fuerza"
+                    value={config.fxLogoPumpStrength}
+                    min={0.1}
+                    max={2}
+                    step={0.05}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) => onUpdateConfig('fxLogoPumpStrength', v)}
+                  />
+                )}
+              </div>
+
+              {/* 6. RGB Split / Glitch en golpes fuertes */}
+              <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div>
+                  <span className="text-sm font-bold text-slate-100">
+                    6. RGB Split / Glitch en golpes fuertes
+                  </span>
+                  <p className="text-[11px] text-slate-400">
+                    Separación rojo/cyan en los golpes más duros de bajo
+                  </p>
+                </div>
+                <TouchToggle
+                  checked={config.fxRgbGlitch}
+                  label="RGB Split / Glitch"
+                  onChange={(v) => onUpdateConfig('fxRgbGlitch', v)}
+                />
+              </div>
+            </div>
+
             {/* Particles */}
             <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between">

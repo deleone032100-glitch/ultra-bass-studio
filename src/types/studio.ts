@@ -3,7 +3,8 @@ export type WaveStyle =
   | 'dual_mirror'
   | 'continuous'
   | 'epicenter_pulse'
-  | 'oscilloscope_split';
+  | 'oscilloscope_split'
+  | 'avee_arches';
 export type SpeakerLayout = '1' | '2' | '3' | 'custom';
 export type CenterMode = 'logo' | 'text' | 'both' | 'none';
 export type CountdownFormat = 'mm:ss' | 'elapsed/remaining';
@@ -36,6 +37,34 @@ export interface StudioConfig {
   waveBassSpikes: boolean;
   waveCenterGap: number; // px gap in center for split wave styles
   logoSyncGlow: boolean; // extra bass-synced glow/pulse on center logo
+
+  // Arcos + Reproductor Avee settings
+  aveeShowArches: boolean;
+  aveeArchSeparation: number; // % spread
+  aveeArchSegments: number; // 10..24 blocks
+  aveeShowPlayer: boolean;
+  aveeShowBottomWave: boolean;
+
+  // Efectos Avee Player Reactivos (combinable with any wave style)
+  fxCircularSpectrum: boolean;
+  fxCircularRadius: number;
+  fxCircularBarHeight: number;
+
+  fxCameraShake: boolean;
+  fxCameraShakeIntensity: number;
+
+  fxAveeParticles: boolean;
+  fxAveeParticleCount: number;
+  fxAveeParticleSpeed: number;
+
+  fxScreenFlash: boolean;
+  fxScreenFlashColor: string;
+  fxScreenFlashOpacity: number;
+
+  fxLogoPump: boolean;
+  fxLogoPumpStrength: number;
+
+  fxRgbGlitch: boolean;
 
   // LED Bass VU Meter (independent layer)
   showVuMeter: boolean;
@@ -106,6 +135,32 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   waveBassSpikes: true,
   waveCenterGap: 320,
   logoSyncGlow: true,
+
+  aveeShowArches: true,
+  aveeArchSeparation: 65,
+  aveeArchSegments: 16,
+  aveeShowPlayer: true,
+  aveeShowBottomWave: true,
+
+  fxCircularSpectrum: false,
+  fxCircularRadius: 195,
+  fxCircularBarHeight: 85,
+
+  fxCameraShake: false,
+  fxCameraShakeIntensity: 0.8,
+
+  fxAveeParticles: false,
+  fxAveeParticleCount: 65,
+  fxAveeParticleSpeed: 1.3,
+
+  fxScreenFlash: false,
+  fxScreenFlashColor: '#38BDF8',
+  fxScreenFlashOpacity: 0.35,
+
+  fxLogoPump: true,
+  fxLogoPumpStrength: 0.75,
+
+  fxRgbGlitch: false,
 
   showVuMeter: true,
   vuMeterSensitivity: 0.85,
