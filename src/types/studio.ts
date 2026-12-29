@@ -1,4 +1,9 @@
-export type WaveStyle = 'split_center' | 'dual_mirror' | 'continuous';
+export type WaveStyle =
+  | 'split_center'
+  | 'dual_mirror'
+  | 'continuous'
+  | 'epicenter_pulse'
+  | 'oscilloscope_split';
 export type SpeakerLayout = '1' | '2' | '3' | 'custom';
 export type CenterMode = 'logo' | 'text' | 'both' | 'none';
 export type CountdownFormat = 'mm:ss' | 'elapsed/remaining';
@@ -29,6 +34,8 @@ export interface StudioConfig {
   waveColor: string;
   waveVerticalPosition: number;
   waveBassSpikes: boolean;
+  waveCenterGap: number; // px gap in center for split wave styles
+  logoSyncGlow: boolean; // extra bass-synced glow/pulse on center logo
 
   // LED Bass VU Meter (independent layer)
   showVuMeter: boolean;
@@ -97,6 +104,8 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   waveColor: '#FFFFFF',
   waveVerticalPosition: 53.5,
   waveBassSpikes: true,
+  waveCenterGap: 320,
+  logoSyncGlow: true,
 
   showVuMeter: true,
   vuMeterSensitivity: 0.85,

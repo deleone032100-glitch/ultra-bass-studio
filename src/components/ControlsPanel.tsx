@@ -51,6 +51,8 @@ const WAVE_STYLES: Array<{ value: WaveStyle; label: string; desc: string }> = [
   { value: 'split_center', label: 'Split Center', desc: 'Alas a los lados del logo' },
   { value: 'dual_mirror', label: 'Dual Mirror', desc: 'Doble onda simétrica' },
   { value: 'continuous', label: 'Continua', desc: 'Línea horizontal clásica' },
+  { value: 'epicenter_pulse', label: 'Pulso Epicenter', desc: 'Curva suave sub-bajos' },
+  { value: 'oscilloscope_split', label: 'Osciloscopio Split', desc: 'Alas eléctricas + hueco' },
 ];
 
 const SPEAKER_LAYOUTS: Array<{ value: SpeakerLayout; label: string }> = [
@@ -307,7 +309,7 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
               </div>
 
               {/* Wave Style Selector */}
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {WAVE_STYLES.map((st) => {
                   const selected = config.waveStyle === st.value;
                   return (
@@ -410,15 +412,45 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
-                    <span className="text-sm font-semibold text-slate-200">
-                      Picos verticales en golpes fuertes
-                    </span>
-                    <TouchToggle
-                      checked={config.waveBassSpikes}
-                      label="Picos verticales en golpes fuertes"
-                      onChange={(v) => onUpdateConfig('waveBassSpikes', v)}
+                  {(config.waveStyle === 'oscilloscope_split' ||
+                    config.waveStyle === 'split_center') && (
+                    <TouchSlider
+                      label="Ancho del hueco central (logo)"
+                      value={config.waveCenterGap}
+                      min={120}
+                      max={540}
+                      step={10}
+                      unit="px"
+                      hint="Ajusta el espacio libre en el centro para enmarcar tu logo PNG."
+                      onChange={(v) => onUpdateConfig('waveCenterGap', v)}
                     />
+                  )}
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
+                      <span className="text-sm font-semibold text-slate-200">
+                        Brillo / pulso sincronizado en logo central
+                      </span>
+                      <TouchToggle
+                        checked={config.logoSyncGlow}
+                        label="Brillo y pulso sincronizado en logo central"
+                        onChange={(v) => onUpdateConfig('logoSyncGlow', v)}
+                      />
+                    </div>
+
+                    {config.waveStyle !== 'epicenter_pulse' &&
+                      config.waveStyle !== 'oscilloscope_split' && (
+                        <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
+                          <span className="text-sm font-semibold text-slate-200">
+                            Picos verticales en golpes fuertes
+                          </span>
+                          <TouchToggle
+                            checked={config.waveBassSpikes}
+                            label="Picos verticales en golpes fuertes"
+                            onChange={(v) => onUpdateConfig('waveBassSpikes', v)}
+                          />
+                        </div>
+                      )}
                   </div>
                 </>
               )}

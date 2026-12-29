@@ -10,8 +10,14 @@ export interface BassFrameMetrics {
   /** 0..1.25 short-window peak hold for top & bottom LED rows */
   vuPeakLeft: number;
   vuPeakRight: number;
+  /** 0..1.6 dedicated 20-120 Hz sub-bass energy (for Pulso Epicenter smooth bell crests) */
+  subBass120: number;
+  /** 3 sub-bass band weights for 1-3 fluid bell crests */
+  subBassBands: [number, number, number];
   wavePoints: number[];
   envelopePoints: number[];
+  /** Crisp time-domain PCM oscilloscope points in [-1, 1] (for Osciloscopio Split) */
+  oscilloscopePoints: number[];
 }
 
 export interface BassAnalysisConfig {
@@ -223,8 +229,11 @@ export const EMPTY_METRICS: BassFrameMetrics = {
   vuRight: 0,
   vuPeakLeft: 0,
   vuPeakRight: 0,
+  subBass120: 0,
+  subBassBands: [0, 0, 0],
   wavePoints: new Array(96).fill(0),
   envelopePoints: new Array(96).fill(0),
+  oscilloscopePoints: new Array(96).fill(0),
 };
 
 /**
@@ -247,8 +256,11 @@ export function analyzeBassAtTime(
       vuRight: 0,
       vuPeakLeft: 0,
       vuPeakRight: 0,
+      subBass120: 0,
+      subBassBands: [0, 0, 0],
       wavePoints: new Array(pointCount).fill(0),
       envelopePoints: new Array(pointCount).fill(0),
+      oscilloscopePoints: new Array(pointCount).fill(0),
     };
   }
 
@@ -425,6 +437,62 @@ export function analyzeBassAtTime(
     smoothedEnv = nextE;
   }
 
+  // Dedicated 20-120 Hz sub-bass energy (silently gated in quiet moments, swells smoothly on sub-bass hits)
+  let accumSub120 = 0;
+  let sub120Weight = 0;
+  const subHistory = Math.max(2, Math.min(8, Math.round(2 + smoothing * 6)));
+  for (let o = 0; o < subHistory; o++) {
+    const tSub = Math.max(0, clampedTime - o / fps);
+    const w = o === 0 ? 1 : Math.pow(Math.max(0.35, smoothing), o);
+    accumSub120 += computeChannelBassRms(mono, sampleRate, tSub, 120, autoGain) * w;
+    sub120Weight += w;
+  }
+  const sub120Rms = accumSub120 / Math.max(1e-6, sub120Weight);
+  const sub120Raw =
+    (sub120Rms * 3.8 * (0.55 + bassFocus * 0.45) + fftSub * 0.25) * (sensitivity / 1.55);
+  // Clean silence gate so Pulso Epicenter rests flat when no sub-bass is hitting
+  const subBass120 =
+    sub120Raw <= 0.08 ? 0 : Math.min(1.6, Math.pow((sub120Raw - 0.08) / 0.92, 1.05));
+
+  const subBassBands: [number, number, number] = [
+    Math.min(1.5, subBass120 * 0.72 + spectrum[0] * (sensitivity / 2.2) * 0.35),
+    Math.min(1.5, subBass120 * 0.8 + spectrum[1] * (sensitivity / 2.2) * 0.35),
+    Math.min(1.5, subBass120 * 0.72 + ((spectrum[2] + spectrum[3]) * 0.5) * (sensitivity / 2.2) * 0.35),
+  ];
+
+  // Crisp time-domain PCM oscilloscope points for Osciloscopio Split
+  const oscStart = Math.max(0, Math.floor(clampedTime * sampleRate));
+  const oscWindowSamples = Math.max(pointCount, Math.floor(0.022 * sampleRate));
+  const oscStride = oscWindowSamples / pointCount;
+  const bassBoostGain =
+    (0.75 + bassEnergy * (0.65 + bassFocus * 0.55) + bassPunch * 0.45) * (sensitivity / 1.35);
+
+  const rawOsc = new Array<number>(pointCount).fill(0);
+  for (let i = 0; i < pointCount; i++) {
+    const sIdx = oscStart + Math.floor(i * oscStride);
+    // Pick local signed peak inside each mini-bucket so rapid electric transients stay crisp
+    const bucketEnd = Math.min(mono.length, oscStart + Math.floor((i + 1) * oscStride));
+    let peak = sIdx < mono.length ? mono[sIdx] : 0;
+    for (let k = sIdx + 1; k < bucketEnd; k += 2) {
+      const v = mono[k];
+      if (Math.abs(v) > Math.abs(peak)) peak = v;
+    }
+    rawOsc[i] = Math.tanh(peak * autoGain * bassBoostGain * 1.65);
+  }
+
+  // Blend lightly with temporal smoothing only when smoothing slider is high (keeps sharp electric spikes!)
+  let oscilloscopePoints = rawOsc;
+  if (smoothing > 0.45) {
+    const blend = (smoothing - 0.45) * 0.55;
+    const nextOsc = new Array<number>(pointCount);
+    for (let i = 0; i < pointCount; i++) {
+      const prev = rawOsc[Math.max(0, i - 1)];
+      const next = rawOsc[Math.min(pointCount - 1, i + 1)];
+      nextOsc[i] = rawOsc[i] * (1 - blend) + (prev + next) * 0.5 * blend;
+    }
+    oscilloscopePoints = nextOsc;
+  }
+
   return {
     bassEnergy,
     bassPunch,
@@ -433,7 +501,10 @@ export function analyzeBassAtTime(
     vuRight,
     vuPeakLeft,
     vuPeakRight,
+    subBass120,
+    subBassBands,
     wavePoints: smoothedWave,
     envelopePoints: smoothedEnv,
+    oscilloscopePoints,
   };
 }

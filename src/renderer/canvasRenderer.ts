@@ -401,10 +401,10 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   }
 
   // =========================================================================
-  // 3. GLOWING HORIZONTAL BASS WAVEFORM (Split Center / Dual Mirror / Continua)
+  // 3. GLOWING HORIZONTAL BASS WAVEFORM
   // =========================================================================
   if (config.showWaveform) {
-    drawWaveformLayer(ctx, config, metrics, W, H);
+    drawWaveformLayer(ctx, config, metrics, clipTimeSec, W, H);
   }
 
   // =========================================================================
@@ -436,14 +436,240 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   ctx.restore();
 }
 
-function drawWaveformLayer(
+/**
+ * Helper to create a horizontal alpha fade-out gradient from transparent -> color -> transparent.
+ */
+function createHorizontalFadeGradient(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  x1: number,
+  color: string,
+  fadeStop = 0.16
+): CanvasGradient {
+  const grad = ctx.createLinearGradient(x0, 0, x1, 0);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  grad.addColorStop(fadeStop, color);
+  grad.addColorStop(1 - fadeStop, color);
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  return grad;
+}
+
+/**
+ * Style: "Pulso Epicenter" — Single thick glowing white/ice-blue curve with 1 to 3 smooth
+ * Gaussian bell crests lifted exclusively by 20-120 Hz sub-bass hits, fading smoothly at both ends.
+ */
+function drawPulsoEpicenter(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  clipTimeSec: number,
+  W: number,
+  centerY: number
+): void {
+  const margin = 24;
+  const x0 = margin;
+  const x1 = W - margin;
+  const usableWidth = x1 - x0;
+  const color = config.waveColor || '#FFFFFF';
+  const amp = config.waveAmplitude * 1.15;
+  const sub = metrics.subBass120;
+  const [b0, b1, b2] = metrics.subBassBands;
+
+  // Smoothly drifting bell centers (1 to 3 sweeping arches like classic Epicenter curve)
+  const drift = Math.sin(clipTimeSec * 1.6) * 0.025;
+  const cLeft = 0.25 + drift;
+  const cMid = 0.50 - drift * 0.6;
+  const cRight = 0.75 + drift;
+  const sigma = 0.095 + config.smoothing * 0.032; // smoother slider widens the bell arches
+  const inv2Sig2 = 1 / (2 * sigma * sigma);
+
+  // Modulate outer vs center crest balance subtly so 1..3 fluid crests rise dynamically with sub-bass
+  const pulsePhase = Math.sin(clipTimeSec * 2.4) * 0.14;
+  const leftCrest = Math.min(1.35, b0 * (0.95 + pulsePhase)) * (sub > 0 ? 1 : 0);
+  const midTrough = Math.min(1.4, b1 * (1.05 - pulsePhase * 0.7)) * (sub > 0 ? 1 : 0);
+  const rightCrest = Math.min(1.35, b2 * (0.95 - pulsePhase)) * (sub > 0 ? 1 : 0);
+
+  const sampleCount = 72;
+  const pts: Point[] = [];
+  for (let i = 0; i < sampleCount; i++) {
+    const t = i / (sampleCount - 1);
+    const x = x0 + t * usableWidth;
+
+    // Flat rest outside central energy window using smooth cosine envelope
+    const edgeEnv = Math.pow(Math.sin(t * Math.PI), 1.4);
+
+    // 3 overlapping smooth Gaussian bells: left up, center down, right up (fluid sweeping M/W pulse)
+    const gLeft = Math.exp(-Math.pow(t - cLeft, 2) * inv2Sig2);
+    const gMid = Math.exp(-Math.pow(t - cMid, 2) * inv2Sig2);
+    const gRight = Math.exp(-Math.pow(t - cRight, 2) * inv2Sig2);
+
+    const displacement = (-gLeft * leftCrest + gMid * midTrough - gRight * rightCrest) * edgeEnv;
+    const y = centerY + Math.tanh(displacement * 1.15) * amp;
+    pts.push({ x, y });
+  }
+
+  const dynamicGlow =
+    config.waveGlow * (0.85 + metrics.bassPunch * 0.65 + Math.min(0.4, sub * 0.3));
+  const thickCore = Math.max(3, config.waveStrokeWidth * 1.25);
+
+  const blueGlowGrad = createHorizontalFadeGradient(ctx, x0, x1, '#7dd3fc', 0.17);
+  const whiteFadeGrad = createHorizontalFadeGradient(ctx, x0, x1, color, 0.15);
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Pass 1: Soft bluish-white outer aura
+  if (config.waveGlow > 0) {
+    ctx.save();
+    traceSmoothCurve(ctx, pts);
+    ctx.strokeStyle = blueGlowGrad;
+    ctx.lineWidth = thickCore * 2.5;
+    ctx.globalAlpha = 0.34 + metrics.bassPunch * 0.24;
+    ctx.shadowColor = '#7dd3fc';
+    ctx.shadowBlur = dynamicGlow * 1.45;
+    ctx.stroke();
+    ctx.restore();
+
+    // Pass 2: Bright pure-white mid glow
+    ctx.save();
+    traceSmoothCurve(ctx, pts);
+    ctx.strokeStyle = whiteFadeGrad;
+    ctx.lineWidth = thickCore * 1.6;
+    ctx.globalAlpha = 0.62 + metrics.bassPunch * 0.2;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = dynamicGlow * 0.85;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Pass 3: Thick crisp luminous white core
+  ctx.save();
+  traceSmoothCurve(ctx, pts);
+  ctx.strokeStyle = whiteFadeGrad;
+  ctx.lineWidth = thickCore;
+  ctx.globalAlpha = 0.98;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = Math.max(2, dynamicGlow * 0.3);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.restore();
+}
+
+/**
+ * Style: "Osciloscopio Split" — Crisp electric time-domain oscilloscope wings on left & right
+ * leaving a clean open center gap for the logo, with smooth alpha fade-out on outer & inner tips.
+ */
+function drawOsciloscopioSplit(
   ctx: CanvasRenderingContext2D,
   config: StudioConfig,
   metrics: BassFrameMetrics,
   W: number,
+  centerY: number
+): void {
+  const margin = 20;
+  const halfGap = Math.max(60, Math.min(W * 0.36, config.waveCenterGap / 2));
+  const leftStart = margin;
+  const leftEnd = Math.max(leftStart + 40, W / 2 - halfGap);
+  const rightStart = Math.min(W - margin - 40, W / 2 + halfGap);
+  const rightEnd = W - margin;
+
+  const osc = metrics.oscilloscopePoints;
+  const n = osc.length;
+  const wingCount = Math.max(24, Math.floor(n / 2));
+  const amp = config.waveAmplitude * 0.95;
+  const color = config.waveColor || '#FFFFFF';
+
+  const buildElectricWing = (xStart: number, xEnd: number, offsetIdx: number, reverse: boolean): Point[] => {
+    const pts: Point[] = [];
+    for (let i = 0; i < wingCount; i++) {
+      const u = i / (wingCount - 1); // 0..1 across wing
+      const x = xStart + u * (xEnd - xStart);
+      // Smooth bell taper at outer & inner tips so rapid spikes taper cleanly into glowing fades
+      const tipTaper = Math.pow(Math.sin(u * Math.PI), 0.65);
+      const rawIdx = reverse
+        ? offsetIdx + (wingCount - 1 - i)
+        : offsetIdx + i;
+      const sample = osc[Math.max(0, Math.min(n - 1, rawIdx))] ?? 0;
+      const y = centerY + sample * amp * tipTaper;
+      pts.push({ x, y });
+    }
+    return pts;
+  };
+
+  const leftPts = buildElectricWing(leftStart, leftEnd, 0, false);
+  const rightPts = buildElectricWing(rightStart, rightEnd, Math.max(0, n - wingCount), true);
+
+  const traceElectric = (points: Point[]) => {
+    if (points.length < 2) return;
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) {
+      ctx.lineTo(points[i].x, points[i].y);
+    }
+  };
+
+  const dynamicGlow =
+    config.waveGlow * (0.85 + metrics.bassPunch * 0.7 + Math.min(0.35, metrics.bassEnergy * 0.25));
+
+  const renderWing = (points: Point[], xStart: number, xEnd: number) => {
+    const outerFade = createHorizontalFadeGradient(ctx, xStart, xEnd, '#bae6fd', 0.22);
+    const coreFade = createHorizontalFadeGradient(ctx, xStart, xEnd, color, 0.2);
+
+    // Outer electric halo
+    if (config.waveGlow > 0) {
+      ctx.save();
+      traceElectric(points);
+      ctx.strokeStyle = outerFade;
+      ctx.lineWidth = config.waveStrokeWidth * 2.15;
+      ctx.globalAlpha = 0.42 + metrics.bassPunch * 0.28;
+      ctx.shadowColor = '#7dd3fc';
+      ctx.shadowBlur = dynamicGlow * 1.25;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Razor-sharp pure-white electric signal core
+    ctx.save();
+    traceElectric(points);
+    ctx.strokeStyle = coreFade;
+    ctx.lineWidth = config.waveStrokeWidth;
+    ctx.globalAlpha = 0.98;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = Math.max(2, dynamicGlow * 0.35);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  renderWing(leftPts, leftStart, leftEnd);
+  renderWing(rightPts, rightStart, rightEnd);
+  ctx.restore();
+}
+
+function drawWaveformLayer(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  clipTimeSec: number,
+  W: number,
   H: number
 ): void {
   const centerY = (H * config.waveVerticalPosition) / 100;
+
+  // Dispatch new specialized styles first
+  if (config.waveStyle === 'epicenter_pulse') {
+    drawPulsoEpicenter(ctx, config, metrics, clipTimeSec, W, centerY);
+    return;
+  }
+  if (config.waveStyle === 'oscilloscope_split') {
+    drawOsciloscopioSplit(ctx, config, metrics, W, centerY);
+    return;
+  }
+
   const horizontalMargin = 38;
   const usableWidth = W - horizontalMargin * 2;
   const { wavePoints, envelopePoints, bassEnergy, bassPunch } = metrics;
@@ -489,10 +715,10 @@ function drawWaveformLayer(
     curves.push(upperPts, lowerPts, innerPts);
   } else {
     // split_center: symmetric twin bass wings flanking the central logo
-    const wingGap = 150;
+    const wingGap = Math.max(60, Math.min(W * 0.35, config.waveCenterGap / 2));
     const leftStart = horizontalMargin;
-    const leftEnd = W / 2 - wingGap;
-    const rightStart = W / 2 + wingGap;
+    const leftEnd = Math.max(leftStart + 40, W / 2 - wingGap);
+    const rightStart = Math.min(W - horizontalMargin - 40, W / 2 + wingGap);
     const rightEnd = W - horizontalMargin;
     const wingPtsCount = Math.floor(n / 2);
 
@@ -963,11 +1189,14 @@ function drawBrandOverlayLayer(
       config.centerMode === 'both' ||
       (config.centerMode === 'logo' && !hasLogo);
 
+    const syncExtraPulse = config.logoSyncGlow ? bassPunch * 0.045 + Math.min(0.02, bassEnergy * 0.015) : 0;
     const dynamicScale =
       1 +
       bassPunch * config.logoBassPulse +
-      Math.min(0.025, bassEnergy * config.logoBassPulse * 0.25);
-    const dynamicGlow = config.logoGlow * (0.85 + bassPunch * 0.65);
+      Math.min(0.025, bassEnergy * config.logoBassPulse * 0.25) +
+      syncExtraPulse;
+    const syncGlowBoost = config.logoSyncGlow ? 12 + bassPunch * 28 + Math.min(14, bassEnergy * 10) : 0;
+    const dynamicGlow = config.logoGlow * (0.85 + bassPunch * 0.65) + syncGlowBoost;
 
     ctx.save();
     ctx.translate(W / 2, H / 2 + config.logoOffsetY);
@@ -987,8 +1216,16 @@ function drawBrandOverlayLayer(
       ctx.drawImage(logoImg, -targetW / 2, -targetH / 2, targetW, targetH);
       ctx.restore();
 
+      if (config.logoSyncGlow && (bassPunch > 0.1 || bassEnergy > 0.2)) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(125, 211, 252, 0.78)';
+        ctx.shadowBlur = dynamicGlow * 1.15;
+        ctx.drawImage(logoImg, -targetW / 2, -targetH / 2, targetW, targetH);
+        ctx.restore();
+      }
+
       ctx.save();
-      ctx.shadowColor = 'rgba(255, 255, 255, 0.72)';
+      ctx.shadowColor = 'rgba(255, 255, 255, 0.8)';
       ctx.shadowBlur = dynamicGlow;
       ctx.drawImage(logoImg, -targetW / 2, -targetH / 2, targetW, targetH);
       ctx.restore();
