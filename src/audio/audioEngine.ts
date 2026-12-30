@@ -21,6 +21,7 @@ export class StudioAudioEngine {
   private clipOffsetSec = 0;
   private clipDurationSec = 15;
   private pausedClipPos = 0;
+  private playbackRate = 1.0;
   private onEndedCallback: (() => void) | null = null;
 
   /**
@@ -47,6 +48,19 @@ export class StudioAudioEngine {
   public setBassBoost(settings: BassBoostSettings): void {
     this.bassBoostSettings = { ...settings };
     this.dspChain?.update(this.bassBoostSettings);
+  }
+
+  public setPlaybackRate(rate: number): void {
+    const clamped = Math.max(0.5, Math.min(1.5, rate));
+    if (Math.abs(clamped - this.playbackRate) < 0.001) return;
+    if (this.isPlaying && this.ctx && this.source) {
+      // Snapshot current clip position before changing rate so playback stays seamless
+      const currentPos = this.getCurrentClipTime();
+      this.playStartClipPos = currentPos;
+      this.playStartCtxTime = this.ctx.currentTime;
+      this.source.playbackRate.setValueAtTime(clamped, this.ctx.currentTime);
+    }
+    this.playbackRate = clamped;
   }
 
   public async decodeArrayBuffer(arrayBuffer: ArrayBuffer): Promise<AudioBuffer> {
@@ -103,12 +117,14 @@ export class StudioAudioEngine {
           ? 0
           : this.pausedClipPos;
 
-    const absStart = this.clipOffsetSec + startPos;
+    const absStart = this.clipOffsetSec + startPos * this.playbackRate;
     const remainingClip = Math.max(0.05, this.clipDurationSec - startPos);
+    const remainingSourceNeeded = remainingClip * this.playbackRate;
     const remainingFile = Math.max(0, this.buffer.duration - absStart);
 
     const src = ctx.createBufferSource();
     src.buffer = this.buffer;
+    src.playbackRate.value = this.playbackRate;
     if (this.dspChain) {
       src.connect(this.dspChain.input);
     } else {
@@ -122,14 +138,14 @@ export class StudioAudioEngine {
     this.source = src;
 
     if (remainingFile > 0.01) {
-      const playDur = Math.min(remainingClip, remainingFile);
-      src.start(0, absStart, playDur);
+      const playSourceDur = Math.min(remainingSourceNeeded, remainingFile);
+      src.start(0, absStart, playSourceDur);
     }
 
     src.onended = () => {
       if (this.source !== src) return;
       const elapsed = this.getCurrentClipTime();
-      if (elapsed >= this.clipDurationSec - 0.12 || remainingFile <= remainingClip) {
+      if (elapsed >= this.clipDurationSec - 0.12 || remainingFile <= remainingSourceNeeded) {
         this.isPlaying = false;
         this.pausedClipPos = 0;
         this.source = null;

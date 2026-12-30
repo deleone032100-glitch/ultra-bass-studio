@@ -5,10 +5,13 @@ import {
   BookmarkPlus,
   ChevronDown,
   ChevronUp,
+  Gauge,
   Image as ImageIcon,
   Lightbulb,
   Music,
   Palette,
+  Radio,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Speaker,
@@ -21,12 +24,15 @@ import {
 import {
   CenterMode,
   ColorGradePreset,
+  CornerPosition,
   CountdownFormat,
   ExportEnginePreference,
   HeadlightColorPreset,
+  LogoIntroStyle,
   ParticleKind,
   SpeakerLayout,
   StudioConfig,
+  WatermarkMode,
   WaveStyle,
 } from '../types/studio';
 import { StudioPreset } from '../utils/presets';
@@ -39,13 +45,16 @@ interface ControlsPanelProps {
   presets: StudioPreset[];
   selectedPresetId: string;
   bgFileName: string;
+  hasBgVideo: boolean;
   audioFileName: string;
   logoFileName: string;
   speakerFileName: string;
   speakerPreviewUrl: string | null;
   hasLogo: boolean;
   hasCustomSpeaker: boolean;
+  hasAudio: boolean;
   audioTotalDuration: number;
+  bassDrops: number[];
   enginePreference: ExportEnginePreference;
   onUpdateConfig: <K extends keyof StudioConfig>(key: K, value: StudioConfig[K]) => void;
   onSelectPreset: (id: string) => void;
@@ -53,6 +62,7 @@ interface ControlsPanelProps {
   onDeletePreset: (id: string) => void;
   onSelectBackgroundFile: (file: File) => void;
   onSelectAudioFile: (file: File) => void;
+  onDetectBassDrops: () => void;
   onSelectLogoFile: (file: File) => void;
   onClearLogo: () => void;
   onSelectSpeakerFile: (file: File) => void;
@@ -69,11 +79,17 @@ const WAVE_STYLES: Array<{ value: WaveStyle; label: string; desc: string }> = [
   { value: 'continuous', label: 'Continua', desc: 'Línea horizontal clásica' },
   { value: 'reflected_bars', label: 'Barras con Reflejo', desc: 'Barras + reflejo espejo' },
   { value: 'trap_ring', label: 'Anillo Trap Nation', desc: 'Círculo líquido en logo' },
-  { value: 'neon_border', label: 'Borde Neón', desc: 'Marco luminoso al bajo' },
   { value: 'electric_bolts', label: 'Rayos Eléctricos', desc: 'Relámpagos en golpes' },
   { value: 'epicenter_pulse', label: 'Pulso Epicenter', desc: 'Curva suave sub-bajos' },
   { value: 'oscilloscope_split', label: 'Osciloscopio Split', desc: 'Alas eléctricas + hueco' },
   { value: 'avee_arches', label: 'Arcos + Reproductor Avee', desc: 'Arcos ( ) + controles' },
+];
+
+const CORNER_POSITIONS: Array<{ value: CornerPosition; label: string }> = [
+  { value: 'top_left', label: 'Arr. Izq' },
+  { value: 'top_right', label: 'Arr. Der' },
+  { value: 'bottom_left', label: 'Abj. Izq' },
+  { value: 'bottom_right', label: 'Abj. Der' },
 ];
 
 const SPEAKER_LAYOUTS: Array<{ value: SpeakerLayout; label: string }> = [
@@ -133,13 +149,16 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
   presets,
   selectedPresetId,
   bgFileName,
+  hasBgVideo,
   audioFileName,
   logoFileName,
   speakerFileName,
   speakerPreviewUrl,
   hasLogo,
   hasCustomSpeaker,
+  hasAudio,
   audioTotalDuration,
+  bassDrops,
   enginePreference,
   onUpdateConfig,
   onSelectPreset,
@@ -147,6 +166,7 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
   onDeletePreset,
   onSelectBackgroundFile,
   onSelectAudioFile,
+  onDetectBassDrops,
   onSelectLogoFile,
   onClearLogo,
   onSelectSpeakerFile,
@@ -268,22 +288,24 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
       <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-5">
         {activeTab === 'media' && (
           <>
-            {/* 1. Background Image Upload */}
+            {/* 1. Background Photo OR Video Loop Upload */}
             <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ImageIcon className="h-5 w-5 text-sky-400" />
-                  <h3 className="text-sm font-extrabold text-white">1. Imagen de fondo (Troka / Carro)</h3>
+                  <h3 className="text-sm font-extrabold text-white">
+                    1. Fondo (Foto o Video en bucle)
+                  </h3>
                 </div>
                 <span className="max-w-[150px] truncate text-xs text-slate-400">{bgFileName}</span>
               </div>
 
               <label className="flex min-h-[50px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-sky-400/50 bg-sky-500/10 px-4 py-3 text-sm font-bold text-sky-200 transition active:scale-[0.98]">
                 <Upload className="h-4 w-4" />
-                Elegir foto desde Fotos o Archivos
+                Elegir foto o video (.mp4 / .mov)
                 <input
                   type="file"
-                  accept="image/*,.jpg,.jpeg,.png,.webp,.heic"
+                  accept="image/*,video/mp4,video/quicktime,video/webm,.jpg,.jpeg,.png,.webp,.heic,.mp4,.mov"
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
@@ -292,6 +314,38 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                   }}
                 />
               </label>
+
+              {hasBgVideo && (
+                <div className="grid grid-cols-1 gap-3 rounded-xl border border-sky-500/30 bg-sky-950/20 p-3 sm:grid-cols-3">
+                  <TouchSlider
+                    label="Velocidad video"
+                    value={config.bgVideoSpeed}
+                    min={0.25}
+                    max={2.0}
+                    step={0.05}
+                    unit="x"
+                    onChange={(v) => onUpdateConfig('bgVideoSpeed', v)}
+                  />
+                  <TouchSlider
+                    label="Opacidad video"
+                    value={config.bgVideoOpacity}
+                    min={0.1}
+                    max={1.0}
+                    step={0.05}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) => onUpdateConfig('bgVideoOpacity', v)}
+                  />
+                  <TouchSlider
+                    label="Volumen video"
+                    value={config.bgVideoVolume}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) => onUpdateConfig('bgVideoVolume', v)}
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
                 <TouchSlider
@@ -333,7 +387,7 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
               </div>
             </div>
 
-            {/* 2. Audio File Upload + Offset & Duration */}
+            {/* 2. Audio File Upload + Auto-Beat Drops + Offset & Slowed+Bass */}
             <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -358,6 +412,76 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                 />
               </label>
 
+              {/* Auto-Beat: Buscar drops de bajo */}
+              <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-950/15 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-amber-200">
+                    Detección Auto-Beat (Drops de bajo)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onDetectBassDrops}
+                    disabled={!hasAudio}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-black text-slate-950 transition active:scale-95 disabled:opacity-40"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    Buscar drops de bajo
+                  </button>
+                </div>
+
+                {bassDrops.length > 0 && audioTotalDuration > 0 && (
+                  <div className="space-y-2 pt-1">
+                    {/* Visual timeline with golden drop markers */}
+                    <div className="relative h-5 w-full rounded-full bg-slate-900 px-1">
+                      <div
+                        className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-sky-500/40"
+                        style={{
+                          left: `${Math.min(95, (config.audioStartOffsetSeconds / audioTotalDuration) * 100)}%`,
+                          width: `${Math.min(
+                            100 - (config.audioStartOffsetSeconds / audioTotalDuration) * 100,
+                            (config.clipDurationSeconds / audioTotalDuration) * 100
+                          )}%`,
+                        }}
+                      />
+                      {bassDrops.map((dropSec) => {
+                        const pct = Math.min(98, Math.max(2, (dropSec / audioTotalDuration) * 100));
+                        const isSelected = Math.abs(config.audioStartOffsetSeconds - dropSec) < 0.6;
+                        return (
+                          <button
+                            key={dropSec}
+                            type="button"
+                            onClick={() => onUpdateConfig('audioStartOffsetSeconds', Math.round(dropSec))}
+                            title={`Ir al drop en ${dropSec.toFixed(1)}s`}
+                            style={{ left: `${pct}%` }}
+                            className={`absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border transition ${
+                              isSelected
+                                ? 'scale-125 border-white bg-amber-300 shadow-[0_0_10px_#fbbf24]'
+                                : 'border-amber-200 bg-amber-400/90 hover:scale-125'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {bassDrops.map((dropSec) => (
+                        <button
+                          key={`chip-${dropSec}`}
+                          type="button"
+                          onClick={() => onUpdateConfig('audioStartOffsetSeconds', Math.round(dropSec))}
+                          className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold transition ${
+                            Math.abs(config.audioStartOffsetSeconds - dropSec) < 0.6
+                              ? 'border-amber-300 bg-amber-400 text-slate-950'
+                              : 'border-amber-500/40 bg-slate-900 text-amber-200 hover:border-amber-300'
+                          }`}
+                        >
+                          ★ {Math.round(dropSec)}s
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <TouchSlider
                 label="Empezar en el segundo (Offset)"
                 value={Math.min(config.audioStartOffsetSeconds, maxOffset)}
@@ -371,6 +495,18 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                     : undefined
                 }
                 onChange={(v) => onUpdateConfig('audioStartOffsetSeconds', v)}
+              />
+
+              <TouchSlider
+                label="Modo Slowed + Bass (Velocidad / Pitch)"
+                value={config.audioPlaybackRate}
+                min={0.85}
+                max={1.1}
+                step={0.01}
+                formatValue={(v) =>
+                  v < 0.99 ? `${v.toFixed(2)}x (Slowed)` : v > 1.01 ? `${v.toFixed(2)}x (Fast)` : '1.00x (Normal)'
+                }
+                onChange={(v) => onUpdateConfig('audioPlaybackRate', v)}
               />
 
               <div className="space-y-2">
@@ -791,6 +927,252 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
               )}
             </div>
 
+            {/* Herramientas "Basshead" Independientes */}
+            <div className="space-y-3 rounded-2xl border border-cyan-500/35 bg-slate-950/65 p-4">
+              <div className="flex items-center gap-2">
+                <Gauge className="h-5 w-5 text-cyan-400" />
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">
+                    Herramientas Basshead Independientes
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Combina Borde Neón, Voltímetro 14.4V, Hz en vivo, Underglow e Intro con cualquier onda
+                  </p>
+                </div>
+              </div>
+
+              {/* 1. Borde Neón Reactivo independiente */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-white">
+                    Borde Neón Reactivo
+                  </span>
+                  <TouchToggle
+                    checked={config.neonBorderEnabled}
+                    label="Activar Borde Neón Reactivo"
+                    onChange={(v) => onUpdateConfig('neonBorderEnabled', v)}
+                  />
+                </div>
+                {config.neonBorderEnabled && (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-300">Color del borde</span>
+                      <input
+                        type="color"
+                        value={config.neonBorderColor}
+                        onChange={(e) => onUpdateConfig('neonBorderColor', e.target.value)}
+                        className="h-9 w-16 cursor-pointer rounded-lg border border-slate-700 bg-slate-900 p-1"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <TouchSlider
+                        label="Grosor del borde"
+                        value={config.neonBorderThickness}
+                        min={4}
+                        max={24}
+                        step={1}
+                        unit="px"
+                        onChange={(v) => onUpdateConfig('neonBorderThickness', v)}
+                      />
+                      <TouchSlider
+                        label="Brillo neón"
+                        value={config.neonBorderGlow}
+                        min={10}
+                        max={50}
+                        step={1}
+                        onChange={(v) => onUpdateConfig('neonBorderGlow', v)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Voltímetro Digital Reactivo (14.4V) */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-extrabold text-white">
+                      Voltímetro Digital Reactivo (14.4V)
+                    </span>
+                    <p className="text-[10px] text-slate-400">
+                      Cae dinámicamente hasta ~12.8V en los golpes de sub-bajo
+                    </p>
+                  </div>
+                  <TouchToggle
+                    checked={config.voltmeterEnabled}
+                    label="Activar Voltímetro 14.4V"
+                    onChange={(v) => onUpdateConfig('voltmeterEnabled', v)}
+                  />
+                </div>
+                {config.voltmeterEnabled && (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['red', 'blue'] as const).map((col) => (
+                        <button
+                          key={col}
+                          type="button"
+                          onClick={() => onUpdateConfig('voltmeterColor', col)}
+                          className={`min-h-[36px] rounded-lg border text-xs font-extrabold transition ${
+                            config.voltmeterColor === col
+                              ? col === 'red'
+                                ? 'border-rose-400 bg-rose-500/20 text-rose-200'
+                                : 'border-sky-400 bg-sky-500/20 text-sky-200'
+                              : 'border-slate-700 bg-slate-950 text-slate-400'
+                          }`}
+                        >
+                          {col === 'red' ? 'LED Rojo' : 'LED Azul'}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {CORNER_POSITIONS.map((cp) => (
+                        <button
+                          key={cp.value}
+                          type="button"
+                          onClick={() => onUpdateConfig('voltmeterCorner', cp.value)}
+                          className={`min-h-[34px] rounded-lg border text-[11px] font-bold transition ${
+                            config.voltmeterCorner === cp.value
+                              ? 'border-sky-400 bg-sky-500/20 text-white'
+                              : 'border-slate-700 bg-slate-950 text-slate-400'
+                          }`}
+                        >
+                          {cp.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Medidor de Frecuencia en vivo (Hz) */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Radio className="h-4 w-4 text-sky-400" />
+                    <span className="text-xs font-extrabold text-white">
+                      Medidor de Frecuencia en vivo (Hz)
+                    </span>
+                  </div>
+                  <TouchToggle
+                    checked={config.freqMeterEnabled}
+                    label="Activar Medidor de Frecuencia Hz"
+                    onChange={(v) => onUpdateConfig('freqMeterEnabled', v)}
+                  />
+                </div>
+                {config.freqMeterEnabled && (
+                  <div className="grid grid-cols-4 gap-1.5 pt-1">
+                    {CORNER_POSITIONS.map((cp) => (
+                      <button
+                        key={cp.value}
+                        type="button"
+                        onClick={() => onUpdateConfig('freqMeterCorner', cp.value)}
+                        className={`min-h-[34px] rounded-lg border text-[11px] font-bold transition ${
+                          config.freqMeterCorner === cp.value
+                            ? 'border-sky-400 bg-sky-500/20 text-white'
+                            : 'border-slate-700 bg-slate-950 text-slate-400'
+                        }`}
+                      >
+                        {cp.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Luz Neón debajo de la troca (Underglow) */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-white">
+                    Luz Neón debajo de la troca (Underglow)
+                  </span>
+                  <TouchToggle
+                    checked={config.underglowEnabled}
+                    label="Activar Underglow"
+                    onChange={(v) => onUpdateConfig('underglowEnabled', v)}
+                  />
+                </div>
+                {config.underglowEnabled && (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-300">Color neón</span>
+                      <input
+                        type="color"
+                        value={config.underglowColor}
+                        onChange={(e) => onUpdateConfig('underglowColor', e.target.value)}
+                        className="h-9 w-16 cursor-pointer rounded-lg border border-slate-700 bg-slate-900 p-1"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <TouchSlider
+                        label="Posición (Y)"
+                        value={config.underglowY}
+                        min={40}
+                        max={95}
+                        step={1}
+                        unit="%"
+                        onChange={(v) => onUpdateConfig('underglowY', v)}
+                      />
+                      <TouchSlider
+                        label="Ancho"
+                        value={config.underglowWidth}
+                        min={20}
+                        max={90}
+                        step={1}
+                        unit="%"
+                        onChange={(v) => onUpdateConfig('underglowWidth', v)}
+                      />
+                      <TouchSlider
+                        label="Intensidad"
+                        value={config.underglowIntensity}
+                        min={0.2}
+                        max={1.5}
+                        step={0.05}
+                        formatValue={(v) => `${Math.round(v * 100)}%`}
+                        onChange={(v) => onUpdateConfig('underglowIntensity', v)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 5. Animación de entrada de Logo (1.5s) */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-white">
+                    Animación de entrada de Logo (1.5s)
+                  </span>
+                  <TouchToggle
+                    checked={config.logoIntroEnabled}
+                    label="Activar animación de entrada de logo"
+                    onChange={(v) => onUpdateConfig('logoIntroEnabled', v)}
+                  />
+                </div>
+                {config.logoIntroEnabled && (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    {(
+                      [
+                        { id: 'zoom_glow', label: 'Zoom + Destello suave' },
+                        { id: 'flash_pop', label: 'Flash Pop + Rebote' },
+                      ] as Array<{ id: LogoIntroStyle; label: string }>
+                    ).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => onUpdateConfig('logoIntroStyle', st.id)}
+                        className={`min-h-[38px] rounded-lg border px-2 text-xs font-bold transition ${
+                          config.logoIntroStyle === st.id
+                            ? 'border-sky-400 bg-sky-500/20 text-white'
+                            : 'border-slate-700 bg-slate-950 text-slate-400'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
             {/* Collapsible Card: Ajustes de Arcos y Reproductor Avee */}
             <div className="rounded-2xl border border-cyan-500/35 bg-slate-950/65 p-4">
               <button
@@ -1160,6 +1542,70 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                     onChange={(e) => onUpdateConfig('songArtist', e.target.value)}
                     placeholder="Nombre del artista"
                     className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-bold text-white outline-none focus:border-sky-400"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Marca de agua anti-robo */}
+            <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/65 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-5 w-5 text-sky-400" />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">
+                      Marca de agua anti-robo
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Texto discreto fijo en esquina o con movimiento lento
+                    </p>
+                  </div>
+                </div>
+                <TouchToggle
+                  checked={config.watermarkEnabled}
+                  label="Activar marca de agua anti-robo"
+                  onChange={(v) => onUpdateConfig('watermarkEnabled', v)}
+                />
+              </div>
+
+              {config.watermarkEnabled && (
+                <div className="space-y-3 pt-1">
+                  <input
+                    type="text"
+                    value={config.watermarkText}
+                    onChange={(e) => onUpdateConfig('watermarkText', e.target.value)}
+                    placeholder="@TU_CANAL_O_PAGINA"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-bold text-white outline-none focus:border-sky-400"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'slow_drift', label: 'Movimiento lento' },
+                        { id: 'corner_static', label: 'Esquina fija' },
+                      ] as Array<{ id: WatermarkMode; label: string }>
+                    ).map((wm) => (
+                      <button
+                        key={wm.id}
+                        type="button"
+                        onClick={() => onUpdateConfig('watermarkMode', wm.id)}
+                        className={`min-h-[38px] rounded-xl border text-xs font-bold transition ${
+                          config.watermarkMode === wm.id
+                            ? 'border-sky-400 bg-sky-500/20 text-white'
+                            : 'border-slate-700 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        {wm.label}
+                      </button>
+                    ))}
+                  </div>
+                  <TouchSlider
+                    label="Opacidad de marca de agua"
+                    value={config.watermarkOpacity}
+                    min={0.1}
+                    max={0.7}
+                    step={0.02}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) => onUpdateConfig('watermarkOpacity', v)}
                   />
                 </div>
               )}

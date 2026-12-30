@@ -317,6 +317,7 @@ export interface RenderFrameParams {
   config: StudioConfig;
   metrics: BassFrameMetrics;
   backgroundImg: HTMLImageElement | null;
+  backgroundVideo?: HTMLVideoElement | null;
   logoImg: HTMLImageElement | null;
   speakerImg: HTMLImageElement | null;
   clipTimeSec: number;
@@ -325,7 +326,7 @@ export interface RenderFrameParams {
 }
 
 /**
- * Renders a complete 1080x1920 Ultra Bass frame identically for live preview and MP4 export.
+ * Renders a complete 1080x1920 or 1920x1080 Ultra Bass frame identically for live preview and MP4 export.
  */
 export function renderUltraBassFrame(params: RenderFrameParams): void {
   const {
@@ -333,6 +334,7 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
     config,
     metrics,
     backgroundImg,
+    backgroundVideo,
     logoImg,
     speakerImg,
     clipTimeSec,
@@ -349,12 +351,28 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   ctx.fillRect(0, 0, W, H);
 
   // =========================================================================
-  // 1. BACKGROUND LAYER (9:16 / 16:9 object-cover + Colorimetry + Camera Shake & RGB Glitch)
+  // 1. BACKGROUND LAYER (Photo OR Video Loop + Colorimetry + Camera Shake & RGB Glitch)
   // =========================================================================
-  if (backgroundImg && backgroundImg.naturalWidth > 0 && backgroundImg.naturalHeight > 0) {
-    const imgW = backgroundImg.naturalWidth;
-    const imgH = backgroundImg.naturalHeight;
-    const scaleBase = Math.max(W / imgW, H / imgH);
+  const hasVideoBg = Boolean(
+    backgroundVideo &&
+      backgroundVideo.readyState >= 2 &&
+      backgroundVideo.videoWidth > 0 &&
+      backgroundVideo.videoHeight > 0
+  );
+  const bgSource: CanvasImageSource | null = hasVideoBg
+    ? backgroundVideo!
+    : backgroundImg && backgroundImg.naturalWidth > 0 && backgroundImg.naturalHeight > 0
+      ? backgroundImg
+      : null;
+  const bgW = hasVideoBg
+    ? backgroundVideo!.videoWidth
+    : backgroundImg?.naturalWidth ?? 0;
+  const bgH = hasVideoBg
+    ? backgroundVideo!.videoHeight
+    : backgroundImg?.naturalHeight ?? 0;
+
+  if (bgSource && bgW > 0 && bgH > 0) {
+    const scaleBase = Math.max(W / bgW, H / bgH);
 
     // Bass Shake & Zoom: triggers ONLY when bass exceeds bassThreshold (metrics.bassPunch > 0)
     const shakeFactor = config.fxCameraShake ? metrics.bassPunch * config.fxCameraShakeIntensity : 0;
@@ -369,16 +387,19 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
       Math.min(0.015, metrics.bassEnergy * config.backgroundBassPump * 0.25) +
       shakeZoom;
 
-    const drawW = imgW * scaleBase * dynamicScale;
-    const drawH = imgH * scaleBase * dynamicScale;
+    const drawW = bgW * scaleBase * dynamicScale;
+    const drawH = bgH * scaleBase * dynamicScale;
     const drawX = (W - drawW) * (config.backgroundPositionX / 100);
     const drawY = (H - drawH) * (config.backgroundPositionY / 100);
 
     ctx.save();
+    if (hasVideoBg) {
+      ctx.globalAlpha = Math.max(0.1, Math.min(1, config.bgVideoOpacity));
+    }
     ctx.translate(W / 2 + shakeX, H / 2 + shakeY);
     if (shakeRot !== 0) ctx.rotate(shakeRot);
     ctx.translate(-W / 2, -H / 2);
-    ctx.drawImage(backgroundImg, drawX, drawY, drawW, drawH);
+    ctx.drawImage(bgSource, drawX, drawY, drawW, drawH);
 
     // Optional RGB Split / Glitch on hardest bass hits (zero getImageData overhead)
     if (config.fxRgbGlitch && metrics.bassPunch > 0.35) {
@@ -387,10 +408,10 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
       ctx.globalAlpha = 0.28;
-      ctx.drawImage(backgroundImg, drawX + shiftX, drawY, drawW, drawH);
+      ctx.drawImage(bgSource, drawX + shiftX, drawY, drawW, drawH);
       ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
       ctx.fillRect(0, 0, W, H);
-      ctx.drawImage(backgroundImg, drawX - shiftX, drawY, drawW, drawH);
+      ctx.drawImage(bgSource, drawX - shiftX, drawY, drawW, drawH);
       ctx.fillStyle = 'rgba(34, 211, 238, 0.22)';
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
@@ -425,8 +446,12 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   ctx.fillRect(0, 0, W, H);
 
   // =========================================================================
-  // 1b. HEADLIGHT FLARES & LOW SMOKE / FOG (Truck Special Effects)
+  // 1b. TRUCK UNDERGLOW, HEADLIGHT FLARES & LOW SMOKE / FOG
   // =========================================================================
+  if (config.underglowEnabled) {
+    drawUnderglowLayer(ctx, config, metrics, W, H);
+  }
+
   if (config.smokeEnabled && config.smokeDensity > 0.02) {
     drawLowSmokeLayer(ctx, config, metrics, clipTimeSec, W, H);
   }
@@ -467,7 +492,7 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
     drawCircularLogoSpectrum(ctx, config, metrics, W, H);
   }
 
-  drawBrandOverlayLayer(ctx, config, metrics, logoImg, frameIndex, W, H);
+  drawBrandOverlayLayer(ctx, config, metrics, logoImg, frameIndex, clipTimeSec, W, H);
 
   // =========================================================================
   // 5b. AVEE FLOATING PLAYER & BOTTOM WAVE (drawn above logo so always crisp & visible)
@@ -495,10 +520,44 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   }
 
   // =========================================================================
-  // 8. SCREEN FLASH / NEON EDGE VIGNETTE (Beat-synced glow)
+  // 8. INDEPENDENT BASSHEAD & CREATOR LAYERS (Neon Border, 14.4V Voltmeter, Hz, Watermark)
+  // =========================================================================
+  if (config.neonBorderEnabled) {
+    drawNeonBorderLayer(ctx, config, metrics, W, H);
+  }
+
+  if (config.voltmeterEnabled) {
+    drawDigitalVoltmeterLayer(ctx, config, metrics, W, H);
+  }
+
+  if (config.freqMeterEnabled) {
+    drawFreqMeterLayer(ctx, config, metrics, W, H);
+  }
+
+  if (config.watermarkEnabled && config.watermarkText.trim().length > 0) {
+    drawAntiTheftWatermark(ctx, config, clipTimeSec, W, H);
+  }
+
+  // =========================================================================
+  // 9. SCREEN FLASH / NEON EDGE VIGNETTE & PRO FADE IN / FADE OUT
   // =========================================================================
   if (config.fxScreenFlash && (metrics.bassPunch > 0.05 || metrics.bassEnergy > 0.15)) {
     drawScreenFlashVignette(ctx, config, metrics, W, H);
+  }
+
+  if (config.exportFadeInOut) {
+    const fadeInDur = Math.min(0.65, clipDurationSec * 0.15);
+    const fadeOutDur = Math.min(0.85, clipDurationSec * 0.2);
+    let blackAlpha = 0;
+    if (clipTimeSec < fadeInDur) {
+      blackAlpha = 1 - clipTimeSec / fadeInDur;
+    } else if (clipTimeSec > clipDurationSec - fadeOutDur) {
+      blackAlpha = (clipTimeSec - (clipDurationSec - fadeOutDur)) / fadeOutDur;
+    }
+    if (blackAlpha > 0.005) {
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(1, Math.max(0, blackAlpha)).toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
   }
 
   ctx.restore();
@@ -1723,10 +1782,6 @@ function drawWaveformLayer(
     drawTrapNationRing(ctx, config, metrics, clipTimeSec, W, H);
     return;
   }
-  if (config.waveStyle === 'neon_border') {
-    drawNeonBorder(ctx, config, metrics, W, H);
-    return;
-  }
   if (config.waveStyle === 'electric_bolts') {
     drawElectricBolts(ctx, config, metrics, clipTimeSec, W, H);
     return;
@@ -2204,6 +2259,7 @@ function drawBrandOverlayLayer(
   metrics: BassFrameMetrics,
   logoImg: HTMLImageElement | null,
   frameIndex: number,
+  clipTimeSec: number,
   W: number,
   H: number
 ): void {
@@ -2266,17 +2322,42 @@ function drawBrandOverlayLayer(
     const pumpMult = config.fxLogoPump ? config.fxLogoPumpStrength : 0;
     const syncExtraPulse = config.logoSyncGlow ? bassPunch * 0.045 + Math.min(0.02, bassEnergy * 0.015) : 0;
     const fxPumpScale = pumpMult * (bassPunch * 0.14 + Math.min(0.04, bassEnergy * 0.03));
+
+    // 1.5s Logo Intro Animation
+    let introScale = 1;
+    let introAlpha = 1;
+    let introGlowBonus = 0;
+    if (config.logoIntroEnabled && clipTimeSec < 1.5) {
+      const p = Math.max(0, Math.min(1, clipTimeSec / 1.5));
+      // Smooth cubic ease-out
+      const easeOut = 1 - Math.pow(1 - p, 3);
+      if (config.logoIntroStyle === 'flash_pop') {
+        const overshoot = p < 0.7 ? 0.55 + (p / 0.7) * 0.57 : 1.12 - ((p - 0.7) / 0.3) * 0.12;
+        introScale = overshoot;
+        introAlpha = Math.min(1, p * 2.2);
+        introGlowBonus = Math.sin(p * Math.PI) * 42;
+      } else {
+        // zoom_glow
+        introScale = 0.65 + 0.35 * easeOut;
+        introAlpha = Math.min(1, p * 1.6);
+        introGlowBonus = (1 - easeOut) * 38;
+      }
+    }
+
     const dynamicScale =
-      1 +
-      bassPunch * config.logoBassPulse +
-      Math.min(0.025, bassEnergy * config.logoBassPulse * 0.25) +
-      syncExtraPulse +
-      fxPumpScale;
+      (1 +
+        bassPunch * config.logoBassPulse +
+        Math.min(0.025, bassEnergy * config.logoBassPulse * 0.25) +
+        syncExtraPulse +
+        fxPumpScale) *
+      introScale;
     const syncGlowBoost = config.logoSyncGlow ? 12 + bassPunch * 28 + Math.min(14, bassEnergy * 10) : 0;
     const fxPumpGlow = pumpMult * (bassPunch * 26 + Math.min(14, bassEnergy * 10));
-    const dynamicGlow = config.logoGlow * (0.85 + bassPunch * 0.65) + syncGlowBoost + fxPumpGlow;
+    const dynamicGlow =
+      config.logoGlow * (0.85 + bassPunch * 0.65) + syncGlowBoost + fxPumpGlow + introGlowBonus;
 
     ctx.save();
+    ctx.globalAlpha = introAlpha;
     ctx.translate(W / 2, H / 2 + config.logoOffsetY);
     ctx.scale(dynamicScale, dynamicScale);
 
@@ -2417,6 +2498,268 @@ function drawCountdownLayer(
   ctx.shadowBlur = 12 + metrics.bassPunch * 12;
   drawSpacedText(ctx, displayText, W / 2, boxY + 1, spacing);
   ctx.restore();
+
+  ctx.restore();
+}
+
+/**
+ * Independent Basshead Layer: Neon Border Reactive frame.
+ */
+function drawNeonBorderLayer(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  W: number,
+  H: number
+): void {
+  const color = config.neonBorderColor || config.accentColor || '#38BDF8';
+  const pulse = metrics.bassEnergy * 0.45 + metrics.bassPunch * 0.85;
+  const inset = 16;
+  const radius = 34;
+  const strokeW = Math.max(3, config.neonBorderThickness * (0.85 + pulse * 0.55));
+  const glow = Math.max(10, config.neonBorderGlow * (0.85 + pulse * 0.9));
+
+  ctx.save();
+  // Subtle inward neon wash
+  const edgeGrad = ctx.createRadialGradient(
+    W / 2,
+    H / 2,
+    Math.min(W, H) * 0.34,
+    W / 2,
+    H / 2,
+    Math.max(W, H) * 0.68
+  );
+  edgeGrad.addColorStop(0, 'rgba(0,0,0,0)');
+  edgeGrad.addColorStop(0.76, 'rgba(0,0,0,0)');
+  edgeGrad.addColorStop(1, color);
+  ctx.globalAlpha = Math.min(0.42, 0.08 + pulse * 0.25);
+  ctx.fillStyle = edgeGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Outer glow frame
+  drawRoundedRectPath(ctx, inset, inset, W - inset * 2, H - inset * 2, radius);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = strokeW * 1.9;
+  ctx.globalAlpha = Math.min(0.88, 0.35 + pulse * 0.45);
+  ctx.shadowColor = color;
+  ctx.shadowBlur = glow;
+  ctx.stroke();
+
+  // Crisp inner white core frame
+  drawRoundedRectPath(ctx, inset, inset, W - inset * 2, H - inset * 2, radius);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(2, strokeW * 0.42);
+  ctx.globalAlpha = 0.92;
+  ctx.shadowColor = '#FFFFFF';
+  ctx.shadowBlur = glow * 0.3;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Independent Basshead Layer: Truck Underglow (Luz Neón debajo de la troca).
+ */
+function drawUnderglowLayer(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  W: number,
+  H: number
+): void {
+  const cx = W / 2;
+  const cy = (H * config.underglowY) / 100;
+  const widthPx = (W * config.underglowWidth) / 100;
+  const intensity = config.underglowIntensity;
+  const pulse = 0.45 + metrics.bassEnergy * 0.45 + metrics.bassPunch * 0.65;
+  const color = config.underglowColor || '#38BDF8';
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  ctx.translate(cx, cy);
+  ctx.scale(1, 0.22); // Elliptical ground-reflection pool
+
+  const radius = widthPx * 0.62;
+  const grad = ctx.createRadialGradient(0, 0, 8, 0, 0, radius);
+  grad.addColorStop(0, '#FFFFFF');
+  grad.addColorStop(0.22, color);
+  grad.addColorStop(0.6, color);
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+  ctx.globalAlpha = Math.min(0.95, 0.35 * intensity * pulse);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sharp neon tube core
+  ctx.scale(1, 1 / 0.22);
+  ctx.beginPath();
+  ctx.moveTo(-widthPx * 0.38, 0);
+  ctx.lineTo(widthPx * 0.38, 0);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 6 * Math.min(1.6, intensity);
+  ctx.lineCap = 'round';
+  ctx.globalAlpha = Math.min(0.85, 0.28 * intensity * pulse);
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 28 * intensity;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function getCornerBoxPosition(
+  corner: StudioConfig['voltmeterCorner'],
+  W: number,
+  H: number,
+  boxW: number,
+  boxH: number
+): { x: number; y: number } {
+  const padX = 36;
+  const padY = 44;
+  switch (corner) {
+    case 'top_right':
+      return { x: W - padX - boxW, y: padY };
+    case 'bottom_left':
+      return { x: padX, y: H - padY - boxH };
+    case 'bottom_right':
+      return { x: W - padX - boxW, y: H - padY - boxH };
+    case 'top_left':
+    default:
+      return { x: padX, y: padY };
+  }
+}
+
+/**
+ * Independent Basshead Layer: Digital 14.4V Voltmeter that sags dynamically to ~12.8V on bass hits.
+ */
+function drawDigitalVoltmeterLayer(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  W: number,
+  H: number
+): void {
+  const drop = Math.min(1.6, metrics.bassEnergy * 0.65 + metrics.bassPunch * 0.95);
+  const voltage = Math.max(12.6, 14.4 - drop);
+  const label = `${voltage.toFixed(1)}V`;
+  const isRed = config.voltmeterColor === 'red';
+  const ledColor = isRed ? '#ef4444' : '#38bdf8';
+  const ledText = isRed ? '#fca5a5' : '#bae6fd';
+  const isDropping = voltage <= 13.4;
+
+  const boxW = 196;
+  const boxH = 84;
+  const { x, y } = getCornerBoxPosition(config.voltmeterCorner, W, H, boxW, boxH);
+
+  ctx.save();
+  drawRoundedRectPath(ctx, x, y, boxW, boxH, 16);
+  ctx.fillStyle = 'rgba(5, 9, 18, 0.84)';
+  ctx.fill();
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = isDropping ? '#f59e0b' : ledColor;
+  ctx.shadowColor = ledColor;
+  ctx.shadowBlur = 14 + metrics.bassPunch * 14;
+  ctx.stroke();
+
+  // Tiny "BATT" header
+  ctx.shadowBlur = 0;
+  ctx.font = "700 15px 'Montserrat', sans-serif";
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.9)';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText('VOLTÍMETRO', x + 16, y + 12);
+
+  // Digital 14.4V readout
+  ctx.font = "900 36px 'JetBrains Mono', ui-monospace, monospace";
+  ctx.fillStyle = isDropping ? '#fde047' : ledText;
+  ctx.shadowColor = ledColor;
+  ctx.shadowBlur = 16;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText(label, x + 16, y + boxH - 10);
+  ctx.restore();
+}
+
+/**
+ * Independent Basshead Layer: Live Dominant Bass Frequency Meter (Hz).
+ */
+function drawFreqMeterLayer(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  metrics: BassFrameMetrics,
+  W: number,
+  H: number
+): void {
+  const hz = metrics.dominantBassHz;
+  const label = hz > 0 ? `${hz} Hz` : '-- Hz';
+  const boxW = 188;
+  const boxH = 84;
+  let { x, y } = getCornerBoxPosition(config.freqMeterCorner, W, H, boxW, boxH);
+
+  // Auto-offset vertically if placed in the exact same corner as the Voltmeter
+  if (config.voltmeterEnabled && config.voltmeterCorner === config.freqMeterCorner) {
+    const isBottom =
+      config.freqMeterCorner === 'bottom_left' || config.freqMeterCorner === 'bottom_right';
+    y += isBottom ? -(boxH + 14) : boxH + 14;
+  }
+
+  const accent = config.accentColor || '#38BDF8';
+  ctx.save();
+  drawRoundedRectPath(ctx, x, y, boxW, boxH, 16);
+  ctx.fillStyle = 'rgba(5, 9, 18, 0.84)';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = "700 15px 'Montserrat', sans-serif";
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.9)';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText('SUB-BASS', x + 16, y + 12);
+
+  ctx.font = "900 34px 'JetBrains Mono', ui-monospace, monospace";
+  ctx.fillStyle = hz > 0 ? '#FFFFFF' : 'rgba(148, 163, 184, 0.6)';
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = hz > 0 ? 14 + metrics.bassPunch * 12 : 0;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText(label, x + 16, y + boxH - 10);
+  ctx.restore();
+}
+
+/**
+ * Creator Layer: Anti-theft Watermark (static corner or slow drift).
+ */
+function drawAntiTheftWatermark(
+  ctx: CanvasRenderingContext2D,
+  config: StudioConfig,
+  clipTimeSec: number,
+  W: number,
+  H: number
+): void {
+  const text = config.watermarkText.trim();
+  if (!text) return;
+
+  ctx.save();
+  ctx.font = "800 32px 'Montserrat', sans-serif";
+  ctx.globalAlpha = Math.max(0.08, Math.min(0.75, config.watermarkOpacity));
+  ctx.fillStyle = '#FFFFFF';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = 8;
+
+  if (config.watermarkMode === 'slow_drift') {
+    const x = W * (0.5 + 0.28 * Math.sin(clipTimeSec * 0.38));
+    const y = H * (0.36 + 0.22 * Math.cos(clipTimeSec * 0.27));
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, y);
+  } else {
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(text, W - 36, H - 36);
+  }
 
   ctx.restore();
 }

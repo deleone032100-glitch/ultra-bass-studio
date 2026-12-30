@@ -20,6 +20,8 @@ export interface BassFrameMetrics {
   oscilloscopePoints: number[];
   /** Normalized 32-band bass-focused spectrum [0..1.3] for radial & arch meters */
   spectrumBins: number[];
+  /** Live dominant sub-bass frequency in Hz (26..110 Hz, 0 when silent) */
+  dominantBassHz: number;
 }
 
 export interface BassAnalysisConfig {
@@ -237,6 +239,7 @@ export const EMPTY_METRICS: BassFrameMetrics = {
   envelopePoints: new Array(96).fill(0),
   oscilloscopePoints: new Array(96).fill(0),
   spectrumBins: new Array(32).fill(0),
+  dominantBassHz: 0,
 };
 
 /**
@@ -265,6 +268,7 @@ export function analyzeBassAtTime(
       envelopePoints: new Array(pointCount).fill(0),
       oscilloscopePoints: new Array(pointCount).fill(0),
       spectrumBins: new Array(32).fill(0),
+      dominantBassHz: 0,
     };
   }
 
@@ -507,6 +511,11 @@ export function analyzeBassAtTime(
     spectrumBins[i] = Math.min(1.4, spectrum[srcIdx] * (sensitivity / 1.55));
   }
 
+  const dominantBassHz =
+    bassEnergy > 0.08
+      ? estimateDominantBassHz(mono, sampleRate, clampedTime, autoGain)
+      : 0;
+
   return {
     bassEnergy,
     bassPunch,
@@ -521,5 +530,88 @@ export function analyzeBassAtTime(
     envelopePoints: smoothedEnv,
     oscilloscopePoints,
     spectrumBins,
+    dominantBassHz,
   };
+}
+
+const BASS_CANDIDATE_FREQS = [28, 32, 34, 38, 42, 46, 50, 55, 60, 66, 72, 80, 90, 100];
+
+/**
+ * Uses a fast 14-bin Goertzel bank over 2048 samples (~42ms) to find the exact
+ * dominant sub-bass frequency (e.g. 34 Hz, 42 Hz, 55 Hz).
+ */
+function estimateDominantBassHz(
+  mono: Float32Array,
+  sampleRate: number,
+  timeSec: number,
+  autoGain: number
+): number {
+  const N = 2048;
+  const start = Math.max(0, Math.min(mono.length - N, Math.floor(timeSec * sampleRate)));
+  if (mono.length < 256) return 0;
+  const len = Math.min(N, mono.length - start);
+
+  let bestFreq = 42;
+  let bestPower = 0;
+
+  for (let f = 0; f < BASS_CANDIDATE_FREQS.length; f++) {
+    const freq = BASS_CANDIDATE_FREQS[f];
+    const omega = (2 * Math.PI * freq) / sampleRate;
+    const coeff = 2 * Math.cos(omega);
+    let q1 = 0;
+    let q2 = 0;
+
+    // Step by 2 samples for 2x speed on iPad Safari (still ~24 kHz Nyquist, zero aliasing < 120 Hz)
+    for (let i = 0; i < len; i += 2) {
+      const hann = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (len - 1)));
+      const sample = mono[start + i] * autoGain * hann;
+      const q0 = coeff * q1 - q2 + sample;
+      q2 = q1;
+      q1 = q0;
+    }
+
+    const power = q1 * q1 + q2 * q2 - q1 * q2 * coeff;
+    if (power > bestPower) {
+      bestPower = power;
+      bestFreq = freq;
+    }
+  }
+
+  return bestPower > 0.001 ? bestFreq : 0;
+}
+
+/**
+ * Scans the entire AudioBuffer in 0.25s steps to find the strongest sub-bass drops,
+ * spaced at least 5 seconds apart, returning timestamps in seconds.
+ */
+export function detectBassDrops(audioBuffer: AudioBuffer, maxDrops = 10): number[] {
+  const mono = getMonoChannel(audioBuffer);
+  const sampleRate = audioBuffer.sampleRate;
+  const duration = audioBuffer.duration;
+  if (duration < 2 || mono.length === 0) return [];
+
+  const autoGain = getAutoTrackGain(audioBuffer);
+  const stepSec = 0.25;
+  const candidates: Array<{ time: number; energy: number }> = [];
+
+  let prevEnergy = 0;
+  for (let t = 0.5; t < duration - 1.5; t += stepSec) {
+    const rms = computeChannelBassRms(mono, sampleRate, t, 120, autoGain);
+    // Favor sudden sub-bass impact (transient jump + strong sustained bass)
+    const impact = Math.max(0, rms - prevEnergy * 0.72) * 0.65 + rms * 0.55;
+    candidates.push({ time: Number(t.toFixed(1)), energy: impact });
+    prevEnergy = rms;
+  }
+
+  candidates.sort((a, b) => b.energy - a.energy);
+  const picked: number[] = [];
+  for (const c of candidates) {
+    if (picked.length >= maxDrops) break;
+    const tooClose = picked.some((p) => Math.abs(p - c.time) < 5.0);
+    if (!tooClose && c.energy > 0.08) {
+      picked.push(c.time);
+    }
+  }
+
+  return picked.sort((a, b) => a - b);
 }

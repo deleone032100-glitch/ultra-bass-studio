@@ -17,6 +17,7 @@ export interface ExportOptions {
   audioBuffer: AudioBuffer;
   audioContext: AudioContext;
   backgroundImg: HTMLImageElement | null;
+  backgroundVideo?: HTMLVideoElement | null;
   logoImg: HTMLImageElement | null;
   speakerImg: HTMLImageElement | null;
   fps?: number;
@@ -45,7 +46,9 @@ export interface ExportCapabilities {
 }
 
 const H264_CODECS = [
+  'avc1.640032', // High Profile Level 5.0 (1080p@60 / 30 Mbps)
   'avc1.640028', // High Profile Level 4.0 (1080x1920@30)
+  'avc1.4d0032', // Main Profile Level 5.0
   'avc1.4d002a', // Main Profile Level 4.2
   'avc1.42E028', // Baseline Level 4.0
 ];
@@ -79,7 +82,8 @@ function pickBestMediaRecorderMime(): string | null {
 async function detectSupportedVideoCodec(
   fps: number,
   width = 1080,
-  height = 1920
+  height = 1920,
+  bitrateBps = 12_000_000
 ): Promise<string | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
     return null;
@@ -90,7 +94,7 @@ async function detectSupportedVideoCodec(
         codec,
         width,
         height,
-        bitrate: 6_500_000,
+        bitrate: bitrateBps,
         framerate: fps,
       });
       if (support.supported) return codec;
@@ -161,9 +165,12 @@ async function resampleAndTrimTo48kStereo(
   sourceBuffer: AudioBuffer,
   offsetSec: number,
   durationSec: number,
-  bassBoost: BassBoostSettings
+  bassBoost: BassBoostSettings,
+  playbackRate = 1.0,
+  fadeInOut = false
 ): Promise<AudioBuffer> {
   const safeDuration = Math.max(0.5, durationSec);
+  const safeRate = Math.max(0.5, Math.min(1.5, playbackRate));
   const totalFrames = Math.max(AAC_FRAME_SAMPLES, Math.ceil(safeDuration * TARGET_SAMPLE_RATE));
 
   const OfflineCtxCtor =
@@ -178,22 +185,37 @@ async function resampleAndTrimTo48kStereo(
   const offlineCtx = new OfflineCtxCtor(TARGET_CHANNELS, totalFrames, TARGET_SAMPLE_RATE);
   const src = offlineCtx.createBufferSource();
   src.buffer = sourceBuffer;
+  src.playbackRate.value = safeRate;
   // Guarantee mono sources upmix cleanly into both L and R channels
   src.channelCountMode = 'explicit';
   src.channelInterpretation = 'speakers';
 
+  const fadeGain = offlineCtx.createGain();
+  if (fadeInOut) {
+    const fadeInDur = Math.min(0.65, safeDuration * 0.15);
+    const fadeOutDur = Math.min(0.85, safeDuration * 0.2);
+    const fadeOutStart = Math.max(fadeInDur, safeDuration - fadeOutDur);
+    fadeGain.gain.setValueAtTime(0.0001, 0);
+    fadeGain.gain.linearRampToValueAtTime(1.0, fadeInDur);
+    fadeGain.gain.setValueAtTime(1.0, fadeOutStart);
+    fadeGain.gain.linearRampToValueAtTime(0.0001, safeDuration);
+  } else {
+    fadeGain.gain.setValueAtTime(1.0, 0);
+  }
+  fadeGain.connect(offlineCtx.destination);
+
   if (bassBoost.enabled) {
     const dsp = createBassBoostChain(offlineCtx, bassBoost);
     src.connect(dsp.input);
-    dsp.output.connect(offlineCtx.destination);
+    dsp.output.connect(fadeGain);
   } else {
-    src.connect(offlineCtx.destination);
+    src.connect(fadeGain);
   }
 
   const safeOffset = Math.max(0, Math.min(sourceBuffer.duration, offsetSec));
   const available = Math.max(0, sourceBuffer.duration - safeOffset);
   if (available > 0.01) {
-    src.start(0, safeOffset, Math.min(safeDuration, available));
+    src.start(0, safeOffset, Math.min(safeDuration * safeRate, available));
   }
 
   const rendered = await offlineCtx.startRendering();
@@ -359,9 +381,10 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
     audioBuffer,
     audioContext,
     backgroundImg,
+    backgroundVideo = null,
     logoImg,
     speakerImg,
-    fps = 30,
+    fps = config.exportFps || 30,
     enginePreference = 'auto',
     signal,
     onProgress,
@@ -369,25 +392,34 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
 
   const durationSec = Math.max(1, config.clipDurationSeconds);
   const offsetSec = Math.max(0, config.audioStartOffsetSeconds);
+  const playbackRate = Math.max(0.5, Math.min(1.5, config.audioPlaybackRate || 1.0));
+  const bitrateBps = Math.max(4_000_000, (config.exportBitrateMbps || 12) * 1_000_000);
   const { width: outW, height: outH } = getFormatDimensions(config.videoFormat);
 
   // Step 1: ALWAYS normalize & trim the audio segment to 48000 Hz stereo via OfflineAudioContext
-  // applying the exact same Bass Boost DSP filter chain when enabled
+  // applying Bass Boost DSP, Slowed+Bass playbackRate, and Fade In/Out if enabled
   onProgress?.(
     0.02,
     config.bassBoostEnabled
       ? `Aplicando Bass Boost (+${config.bassBoostGainDb} dB) y normalizando a 48 kHz...`
       : 'Normalizando audio a 48 kHz estéreo (OfflineAudioContext)...'
   );
-  const normalizedAudio48k = await resampleAndTrimTo48kStereo(audioBuffer, offsetSec, durationSec, {
-    enabled: config.bassBoostEnabled,
-    gainDb: config.bassBoostGainDb,
-    subPump: config.bassBoostSubPump,
-  });
+  const normalizedAudio48k = await resampleAndTrimTo48kStereo(
+    audioBuffer,
+    offsetSec,
+    durationSec,
+    {
+      enabled: config.bassBoostEnabled,
+      gainDb: config.bassBoostGainDb,
+      subPump: config.bassBoostSubPump,
+    },
+    playbackRate,
+    config.exportFadeInOut
+  );
 
   const videoCodec =
     enginePreference !== 'mediarecorder'
-      ? await detectSupportedVideoCodec(fps, outW, outH)
+      ? await detectSupportedVideoCodec(fps, outW, outH, bitrateBps)
       : null;
   const aacConfig = enginePreference !== 'mediarecorder' ? await detectSupportedAacConfig() : null;
 
@@ -400,9 +432,12 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
         sourceAudioBuffer: audioBuffer,
         normalizedAudio48k,
         backgroundImg,
+        backgroundVideo,
         logoImg,
         speakerImg,
         fps,
+        bitrateBps,
+        playbackRate,
         videoCodec,
         aacConfig,
         signal,
@@ -450,12 +485,35 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
     normalizedAudio48k,
     audioContext,
     backgroundImg,
+    backgroundVideo,
     logoImg,
     speakerImg,
     fps,
+    bitrateBps,
+    playbackRate,
     notice: fallbackNotice,
     signal,
     onProgress,
+  });
+}
+
+function seekVideoFrame(video: HTMLVideoElement, targetSec: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (!Number.isFinite(targetSec) || Math.abs(video.currentTime - targetSec) < 0.008) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      video.removeEventListener('seeked', finish);
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, 140);
+    video.addEventListener('seeked', finish, { once: true });
+    video.currentTime = targetSec;
   });
 }
 
@@ -464,9 +522,12 @@ async function exportWithWebCodecs(params: {
   sourceAudioBuffer: AudioBuffer;
   normalizedAudio48k: AudioBuffer;
   backgroundImg: HTMLImageElement | null;
+  backgroundVideo: HTMLVideoElement | null;
   logoImg: HTMLImageElement | null;
   speakerImg: HTMLImageElement | null;
   fps: number;
+  bitrateBps: number;
+  playbackRate: number;
   videoCodec: string;
   aacConfig: AacEncoderConfigWithFormat;
   signal?: AbortSignal;
@@ -477,9 +538,12 @@ async function exportWithWebCodecs(params: {
     sourceAudioBuffer,
     normalizedAudio48k,
     backgroundImg,
+    backgroundVideo,
     logoImg,
     speakerImg,
     fps,
+    bitrateBps,
+    playbackRate,
     videoCodec,
     aacConfig,
     signal,
@@ -531,7 +595,7 @@ async function exportWithWebCodecs(params: {
     codec: videoCodec,
     width: outW,
     height: outH,
-    bitrate: 6_500_000,
+    bitrate: bitrateBps,
     framerate: fps,
   });
 
@@ -609,12 +673,21 @@ async function exportWithWebCodecs(params: {
 
     // 2. Render & encode video frame-by-frame (deterministic 0 dropped frames)
     const frameDurationUs = Math.round(1_000_000 / fps);
+    if (backgroundVideo) {
+      backgroundVideo.pause();
+    }
     for (let frame = 0; frame < totalFrames; frame++) {
       if (signal?.aborted) throw new Error('Exportación cancelada.');
       if (encoderError) throw encoderError;
 
       const clipTime = frame / fps;
-      const absAudioTime = offsetSec + clipTime;
+      const absAudioTime = offsetSec + clipTime * playbackRate;
+
+      if (backgroundVideo && backgroundVideo.duration > 0) {
+        const loopTarget =
+          (clipTime * Math.max(0.25, config.bgVideoSpeed || 1.0)) % backgroundVideo.duration;
+        await seekVideoFrame(backgroundVideo, loopTarget);
+      }
 
       const metrics = analyzeBassAtTime(sourceAudioBuffer, absAudioTime, fps, {
         sensitivity: config.sensitivity,
@@ -628,6 +701,7 @@ async function exportWithWebCodecs(params: {
         config,
         metrics,
         backgroundImg,
+        backgroundVideo,
         logoImg,
         speakerImg,
         clipTimeSec: clipTime,
@@ -646,7 +720,7 @@ async function exportWithWebCodecs(params: {
       if (videoEncoder.encodeQueueSize > 8 || frame % 4 === 0) {
         onProgress?.(
           0.12 + (frame / totalFrames) * 0.83,
-          `Renderizando MP4 cuadro ${frame + 1} de ${totalFrames}...`
+          `Renderizando MP4 (${fps} FPS) cuadro ${frame + 1} de ${totalFrames}...`
         );
         await new Promise((r) => setTimeout(r, 0));
       }
@@ -663,11 +737,12 @@ async function exportWithWebCodecs(params: {
     const blob = new Blob([target.buffer], { type: 'video/mp4' });
     const audioVerified = audioChunksAdded > 0 && (await verifyMp4HasAudioTrack(blob));
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const fmtTag = config.videoFormat === '16:9' ? '16x9' : '9x16';
 
     onProgress?.(1, '¡Video MP4 listo con audio AAC 48 kHz estéreo!');
     return {
       blob,
-      filename: `ultra-bass-9x16-${stamp}.mp4`,
+      filename: `ultra-bass-${fmtTag}-${stamp}.mp4`,
       mimeType: 'video/mp4',
       engineUsed: 'webcodecs',
       audioVerified,
@@ -693,9 +768,12 @@ async function exportWithMediaRecorder(params: {
   normalizedAudio48k: AudioBuffer;
   audioContext: AudioContext;
   backgroundImg: HTMLImageElement | null;
+  backgroundVideo: HTMLVideoElement | null;
   logoImg: HTMLImageElement | null;
   speakerImg: HTMLImageElement | null;
   fps: number;
+  bitrateBps: number;
+  playbackRate: number;
   notice?: string;
   signal?: AbortSignal;
   onProgress?: (progress: number, statusText: string) => void;
@@ -706,9 +784,12 @@ async function exportWithMediaRecorder(params: {
     normalizedAudio48k,
     audioContext,
     backgroundImg,
+    backgroundVideo,
     logoImg,
     speakerImg,
     fps,
+    bitrateBps,
+    playbackRate,
     notice,
     signal,
     onProgress,
@@ -733,6 +814,14 @@ async function exportWithMediaRecorder(params: {
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('No se pudo crear el lienzo 2D para exportar.');
 
+  if (backgroundVideo) {
+    backgroundVideo.currentTime = 0;
+    backgroundVideo.muted = true;
+    backgroundVideo.loop = true;
+    backgroundVideo.playbackRate = Math.max(0.25, config.bgVideoSpeed || 1.0);
+    void backgroundVideo.play().catch(() => {});
+  }
+
   // Paint frame 0 before capturing stream so first keyframe is never black on Safari
   const initialMetrics = analyzeBassAtTime(sourceAudioBuffer, offsetSec, fps, {
     sensitivity: config.sensitivity,
@@ -745,6 +834,7 @@ async function exportWithMediaRecorder(params: {
     config,
     metrics: initialMetrics,
     backgroundImg,
+    backgroundVideo,
     logoImg,
     speakerImg,
     clipTimeSec: 0,
@@ -784,7 +874,7 @@ async function exportWithMediaRecorder(params: {
   const chunks: BlobPart[] = [];
   const recorder = new MediaRecorder(combinedStream, {
     mimeType,
-    videoBitsPerSecond: 6_500_000,
+    videoBitsPerSecond: bitrateBps,
     audioBitsPerSecond: 192_000,
   });
 
@@ -847,10 +937,11 @@ async function exportWithMediaRecorder(params: {
       const blob = new Blob(chunks, { type: baseMime });
       const audioVerified = await verifyMp4HasAudioTrack(blob);
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      const fmtTag = config.videoFormat === '16:9' ? '16x9' : '9x16';
       onProgress?.(1, '¡Video listo!');
       resolve({
         blob,
-        filename: `ultra-bass-9x16-${stamp}.${ext}`,
+        filename: `ultra-bass-${fmtTag}-${stamp}.${ext}`,
         mimeType: baseMime,
         engineUsed: 'mediarecorder',
         audioVerified,
@@ -871,18 +962,24 @@ async function exportWithMediaRecorder(params: {
       const elapsed = Math.max(0, audioContext.currentTime - startAudioCtxTime);
       const clampedElapsed = Math.min(durationSec, elapsed);
 
-      const metrics = analyzeBassAtTime(sourceAudioBuffer, offsetSec + clampedElapsed, fps, {
-        sensitivity: config.sensitivity,
-        smoothing: config.smoothing,
-        bassFocus: config.bassFocus,
-        bassThreshold: config.bassThreshold,
-      });
+      const metrics = analyzeBassAtTime(
+        sourceAudioBuffer,
+        offsetSec + clampedElapsed * playbackRate,
+        fps,
+        {
+          sensitivity: config.sensitivity,
+          smoothing: config.smoothing,
+          bassFocus: config.bassFocus,
+          bassThreshold: config.bassThreshold,
+        }
+      );
 
       renderUltraBassFrame({
         ctx,
         config,
         metrics,
         backgroundImg,
+        backgroundVideo,
         logoImg,
         speakerImg,
         clipTimeSec: clampedElapsed,

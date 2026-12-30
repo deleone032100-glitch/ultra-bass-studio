@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Disc3 } from 'lucide-react';
 import { StudioAudioEngine } from './audio/audioEngine';
-import { analyzeBassAtTime, EMPTY_METRICS } from './audio/bassAnalyzer';
+import { analyzeBassAtTime, detectBassDrops, EMPTY_METRICS } from './audio/bassAnalyzer';
 import { ControlsPanel } from './components/ControlsPanel';
 import { PreviewPanel } from './components/PreviewPanel';
 import {
@@ -37,6 +37,21 @@ function loadImageFromUrl(url: string): Promise<HTMLImageElement> {
   });
 }
 
+function loadVideoFromUrl(url: string): Promise<HTMLVideoElement> {
+  return new Promise((resolve, reject) => {
+    const video = document.createElement('video');
+    video.crossOrigin = 'anonymous';
+    video.muted = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.onloadeddata = () => resolve(video);
+    video.onerror = (e) => reject(e);
+    video.src = url;
+    video.load();
+  });
+}
+
 export default function App() {
   const [config, setConfig] = useState<StudioConfig>(DEFAULT_STUDIO_CONFIG);
   const configRef = useRef<StudioConfig>(config);
@@ -52,6 +67,7 @@ export default function App() {
   }
 
   const bgImgRef = useRef<HTMLImageElement | null>(null);
+  const bgVideoRef = useRef<HTMLVideoElement | null>(null);
   const logoImgRef = useRef<HTMLImageElement | null>(null);
   const speakerImgRef = useRef<HTMLImageElement | null>(null);
   const audioBufferRef = useRef<AudioBuffer | null>(null);
@@ -61,6 +77,7 @@ export default function App() {
   const exportAbortRef = useRef<AbortController | null>(null);
 
   const [bgFileName, setBgFileName] = useState('troka.jpg (muestra)');
+  const [hasBgVideo, setHasBgVideo] = useState(false);
   const [logoFileName, setLogoFileName] = useState('marca_personal.png (muestra)');
   const [speakerFileName, setSpeakerFileName] = useState('Bocina de muestra');
   const [speakerPreviewUrl, setSpeakerPreviewUrl] = useState<string | null>(null);
@@ -70,6 +87,7 @@ export default function App() {
   const [hasAudio, setHasAudio] = useState(false);
   const [audioLoading, setAudioLoading] = useState(true);
   const [audioTotalDuration, setAudioTotalDuration] = useState(60);
+  const [bassDrops, setBassDrops] = useState<number[]>([]);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [clipTime, setClipTime] = useState(0);
@@ -155,6 +173,30 @@ export default function App() {
     });
   }, [config.bassBoostEnabled, config.bassBoostGainDb, config.bassBoostSubPump]);
 
+  useEffect(() => {
+    audioEngineRef.current?.setPlaybackRate(config.audioPlaybackRate);
+  }, [config.audioPlaybackRate]);
+
+  useEffect(() => {
+    const vid = bgVideoRef.current;
+    if (!vid) return;
+    vid.playbackRate = Math.max(0.25, config.bgVideoSpeed || 1.0);
+    vid.volume = Math.max(0, Math.min(1, config.bgVideoVolume));
+    vid.muted = config.bgVideoVolume <= 0.01;
+  }, [config.bgVideoSpeed, config.bgVideoVolume, hasBgVideo]);
+
+  useEffect(() => {
+    const vid = bgVideoRef.current;
+    if (!vid || isExporting) return;
+    if (isPlaying) {
+      vid.playbackRate = Math.max(0.25, config.bgVideoSpeed || 1.0);
+      vid.loop = true;
+      void vid.play().catch(() => {});
+    } else {
+      vid.pause();
+    }
+  }, [isPlaying, isExporting, config.bgVideoSpeed, hasBgVideo]);
+
   const drawFrameAt = useCallback((currentClipSec: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -163,7 +205,8 @@ export default function App() {
 
     const cfg = configRef.current;
     const buf = audioBufferRef.current;
-    const absTime = cfg.audioStartOffsetSeconds + currentClipSec;
+    const rate = Math.max(0.5, Math.min(1.5, cfg.audioPlaybackRate || 1.0));
+    const absTime = cfg.audioStartOffsetSeconds + currentClipSec * rate;
 
     const metrics = buf
       ? analyzeBassAtTime(buf, absTime, PREVIEW_FPS, {
@@ -179,6 +222,7 @@ export default function App() {
       config: cfg,
       metrics,
       backgroundImg: bgImgRef.current,
+      backgroundVideo: bgVideoRef.current,
       logoImg: logoImgRef.current,
       speakerImg: speakerImgRef.current,
       clipTimeSec: currentClipSec,
@@ -317,13 +361,30 @@ export default function App() {
 
   const handleSelectBackgroundFile = useCallback(async (file: File) => {
     const url = URL.createObjectURL(file);
+    const isVideo =
+      file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
     try {
-      const img = await loadImageFromUrl(url);
-      if (bgObjectUrlRef.current) URL.revokeObjectURL(bgObjectUrlRef.current);
-      bgObjectUrlRef.current = url;
-      bgImgRef.current = img;
-      setBgFileName(file.name);
-      setAssetVersion((v) => v + 1);
+      if (isVideo) {
+        const vid = await loadVideoFromUrl(url);
+        if (bgObjectUrlRef.current) URL.revokeObjectURL(bgObjectUrlRef.current);
+        bgVideoRef.current?.pause();
+        bgObjectUrlRef.current = url;
+        bgVideoRef.current = vid;
+        bgImgRef.current = null;
+        setHasBgVideo(true);
+        setBgFileName(file.name);
+        setAssetVersion((v) => v + 1);
+      } else {
+        const img = await loadImageFromUrl(url);
+        if (bgObjectUrlRef.current) URL.revokeObjectURL(bgObjectUrlRef.current);
+        bgVideoRef.current?.pause();
+        bgVideoRef.current = null;
+        bgObjectUrlRef.current = url;
+        bgImgRef.current = img;
+        setHasBgVideo(false);
+        setBgFileName(file.name);
+        setAssetVersion((v) => v + 1);
+      }
     } catch {
       URL.revokeObjectURL(url);
     }
@@ -397,6 +458,7 @@ export default function App() {
     setIsPlaying(false);
     setExportResult(null);
     setExportError(null);
+    setBassDrops([]);
     try {
       const arrBuf = await file.arrayBuffer();
       const decoded = await engine.decodeArrayBuffer(arrBuf);
@@ -420,6 +482,30 @@ export default function App() {
     }
   }, []);
 
+  const handleDetectBassDrops = useCallback(() => {
+    const buf = audioBufferRef.current;
+    if (!buf) return;
+    const drops = detectBassDrops(buf, 10);
+    setBassDrops(drops);
+    if (drops.length > 0) {
+      setConfig((prev) => ({ ...prev, audioStartOffsetSeconds: drops[0] }));
+    }
+  }, []);
+
+  const handleDownloadCoverPng = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const fmtTag = configRef.current.videoFormat === '16:9' ? '16x9' : '9x16';
+        downloadVideoBlob(blob, `ultra-bass-portada-${fmtTag}.png`);
+      },
+      'image/png',
+      1.0
+    );
+  }, []);
+
   const handleStartExport = useCallback(async () => {
     const engine = audioEngineRef.current;
     const buffer = audioBufferRef.current;
@@ -427,6 +513,7 @@ export default function App() {
 
     const audioCtx = engine.getOrCreateContext();
     engine.pause();
+    bgVideoRef.current?.pause();
     setIsPlaying(false);
     setExportError(null);
     setExportResult(null);
@@ -443,9 +530,10 @@ export default function App() {
         audioBuffer: buffer,
         audioContext: audioCtx,
         backgroundImg: bgImgRef.current,
+        backgroundVideo: bgVideoRef.current,
         logoImg: logoImgRef.current,
         speakerImg: speakerImgRef.current,
-        fps: 30,
+        fps: configRef.current.exportFps,
         enginePreference,
         signal: abortController.signal,
         onProgress: (p, text) => {
@@ -524,10 +612,12 @@ export default function App() {
             exportError={exportError}
             exportResult={exportResult}
             capabilities={capabilities}
+            onUpdateConfig={handleUpdateConfig}
             onTogglePlay={handleTogglePlay}
             onRestart={handleRestart}
             onSeek={handleSeek}
             onMoveHeadlight={handleMoveHeadlight}
+            onDownloadCoverPng={handleDownloadCoverPng}
             onStartExport={handleStartExport}
             onCancelExport={handleCancelExport}
             onShareResult={handleShareResult}
@@ -541,13 +631,16 @@ export default function App() {
             presets={presets}
             selectedPresetId={selectedPresetId}
             bgFileName={bgFileName}
+            hasBgVideo={hasBgVideo}
             audioFileName={audioFileName}
             logoFileName={logoFileName}
             speakerFileName={speakerFileName}
             speakerPreviewUrl={speakerPreviewUrl}
             hasLogo={hasLogo}
             hasCustomSpeaker={hasCustomSpeaker}
+            hasAudio={hasAudio}
             audioTotalDuration={audioTotalDuration}
+            bassDrops={bassDrops}
             enginePreference={enginePreference}
             onUpdateConfig={handleUpdateConfig}
             onSelectPreset={handleSelectPreset}
@@ -555,6 +648,7 @@ export default function App() {
             onDeletePreset={handleDeletePreset}
             onSelectBackgroundFile={handleSelectBackgroundFile}
             onSelectAudioFile={handleSelectAudioFile}
+            onDetectBassDrops={handleDetectBassDrops}
             onSelectLogoFile={handleSelectLogoFile}
             onClearLogo={handleClearLogo}
             onSelectSpeakerFile={handleSelectSpeakerFile}

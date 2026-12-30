@@ -75,12 +75,23 @@ export function loadAllPresets(): StudioPreset[] {
     if (!raw) return [...BUILT_IN_PRESETS];
     const parsed = JSON.parse(raw) as StudioPreset[];
     if (!Array.isArray(parsed)) return [...BUILT_IN_PRESETS];
-    const custom = parsed.map((p) => ({
-      ...p,
-      builtIn: false,
-      // Merge with DEFAULT_STUDIO_CONFIG so older saved presets gain new fields cleanly
-      config: { ...DEFAULT_STUDIO_CONFIG, ...p.config },
-    }));
+    const custom = parsed.map((p) => {
+      const rawCfg = p.config as Partial<StudioConfig> & { waveStyle?: string };
+      const migratedNeon = (rawCfg.waveStyle as string | undefined) === 'neon_border';
+      return {
+        ...p,
+        builtIn: false,
+        // Merge with DEFAULT_STUDIO_CONFIG so older saved presets gain new fields cleanly
+        config: {
+          ...DEFAULT_STUDIO_CONFIG,
+          ...rawCfg,
+          waveStyle: migratedNeon
+            ? 'split_center'
+            : ((rawCfg.waveStyle as StudioConfig['waveStyle']) || DEFAULT_STUDIO_CONFIG.waveStyle),
+          neonBorderEnabled: migratedNeon ? true : Boolean(rawCfg.neonBorderEnabled),
+        },
+      };
+    });
     return [...BUILT_IN_PRESETS, ...custom];
   } catch {
     return [...BUILT_IN_PRESETS];

@@ -1,13 +1,16 @@
 import React, { useRef } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Download,
+  Eye,
   Film,
   Loader2,
   Pause,
   Play,
   RotateCcw,
   Share,
+  Sliders,
   Volume2,
   XCircle,
 } from 'lucide-react';
@@ -29,10 +32,12 @@ interface PreviewPanelProps {
   exportError: string | null;
   exportResult: ExportResult | null;
   capabilities: ExportCapabilities | null;
+  onUpdateConfig: <K extends keyof StudioConfig>(key: K, value: StudioConfig[K]) => void;
   onTogglePlay: () => void;
   onRestart: () => void;
   onSeek: (sec: number) => void;
   onMoveHeadlight: (side: 'left' | 'right', xPct: number, yPct: number) => void;
+  onDownloadCoverPng: () => void;
   onStartExport: () => void;
   onCancelExport: () => void;
   onShareResult: () => void;
@@ -61,10 +66,12 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
   exportError,
   exportResult,
   capabilities,
+  onUpdateConfig,
   onTogglePlay,
   onRestart,
   onSeek,
   onMoveHeadlight,
+  onDownloadCoverPng,
   onStartExport,
   onCancelExport,
   onShareResult,
@@ -110,10 +117,23 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
     <section className="flex flex-col items-center justify-between gap-3 rounded-3xl border border-slate-800/90 bg-slate-900/60 p-4 shadow-2xl backdrop-blur-md lg:h-full">
       {/* Top status bar */}
       <div className="flex w-full items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1 text-xs font-bold tracking-wider text-sky-300">
             {config.videoFormat} • {width}×{height}
           </span>
+          <button
+            type="button"
+            onClick={() => onUpdateConfig('safeZoneOverlay', !config.safeZoneOverlay)}
+            title="Mostrar guía de Zona Segura TikTok / Reels (solo en vista previa)"
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+              config.safeZoneOverlay
+                ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Eye className="h-3.5 w-3.5" />
+            Zona Segura
+          </button>
           {audioLoading ? (
             <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
@@ -127,7 +147,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
             Bajos
           </span>
-          <div className="h-2.5 w-20 overflow-hidden rounded-full bg-slate-800">
+          <div className="h-2.5 w-16 overflow-hidden rounded-full bg-slate-800 sm:w-20">
             <div
               className="h-full rounded-full bg-gradient-to-r from-sky-400 via-cyan-300 to-white transition-[width] duration-75"
               style={{ width: `${Math.min(100, Math.round(bassLevel * 100))}%` }}
@@ -152,6 +172,31 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
             onClick={onTogglePlay}
             className="h-full w-full cursor-pointer object-contain"
           />
+
+          {/* TikTok / Reels Safe Zone Guide (PREVIEW-ONLY: never drawn on canvas or exported) */}
+          {config.safeZoneOverlay && !isExporting && (
+            <div className="pointer-events-none absolute inset-0 z-10 select-none">
+              {/* Top header safe margin */}
+              <div className="absolute inset-x-0 top-0 h-[10%] border-b border-dashed border-amber-400/60 bg-amber-500/10 flex items-end justify-center pb-1">
+                <span className="rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                  Zona Superior (Evitar)
+                </span>
+              </div>
+              {/* Right side TikTok Like / Comment / Share icons */}
+              <div className="absolute bottom-[18%] right-1.5 flex w-[15%] flex-col items-center gap-2 rounded-xl border border-dashed border-amber-400/70 bg-amber-500/15 py-2">
+                <div className="h-4 w-4 rounded-full border border-amber-300/80 bg-amber-300/30" />
+                <div className="h-4 w-4 rounded-full border border-amber-300/80 bg-amber-300/30" />
+                <div className="h-4 w-4 rounded-full border border-amber-300/80 bg-amber-300/30" />
+                <span className="text-[8px] font-extrabold text-amber-200">UI</span>
+              </div>
+              {/* Bottom caption & audio bar safe margin */}
+              <div className="absolute inset-x-0 bottom-0 h-[18%] border-t border-dashed border-amber-400/60 bg-amber-500/10 flex items-start justify-start p-2">
+                <span className="rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                  Descripción / Botones TikTok
+                </span>
+              </div>
+            </div>
+          )}
 
           {!isPlaying && !isExporting && (
             <button
@@ -259,18 +304,85 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
           </div>
         </div>
 
+        {/* Pro Export Settings Card */}
+        <div className="space-y-2 rounded-2xl border border-slate-800/90 bg-slate-950/75 p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-sky-300">
+              <Sliders className="h-3.5 w-3.5" />
+              Ajustes de Exportación Pro
+            </span>
+            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-bold text-slate-300">
+              <input
+                type="checkbox"
+                checked={config.exportFadeInOut}
+                onChange={(e) => onUpdateConfig('exportFadeInOut', e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-600 accent-sky-400"
+              />
+              Fade In/Out
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+              {([30, 60] as const).map((fpsVal) => (
+                <button
+                  key={fpsVal}
+                  type="button"
+                  onClick={() => onUpdateConfig('exportFps', fpsVal)}
+                  className={`flex-1 rounded-lg py-1 text-[11px] font-extrabold transition ${
+                    config.exportFps === fpsVal
+                      ? 'bg-sky-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {fpsVal} FPS
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+              {([12, 20, 30] as const).map((mbps) => (
+                <button
+                  key={mbps}
+                  type="button"
+                  onClick={() => onUpdateConfig('exportBitrateMbps', mbps)}
+                  className={`flex-1 rounded-lg py-1 text-[11px] font-extrabold transition ${
+                    config.exportBitrateMbps === mbps
+                      ? 'bg-sky-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {mbps}M
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
         {/* Export Section */}
         <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3">
           {!isExporting ? (
-            <button
-              type="button"
-              onClick={onStartExport}
-              disabled={!hasAudio || audioLoading}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 to-cyan-300 px-4 py-2.5 text-sm font-black uppercase tracking-wide text-slate-950 shadow-lg shadow-sky-500/20 transition active:scale-[0.98] disabled:opacity-40"
-            >
-              <Film className="h-5 w-5" />
-              Exportar Video MP4 ({config.videoFormat} • {clipDuration}s)
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onStartExport}
+                disabled={!hasAudio || audioLoading}
+                className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 to-cyan-300 px-3 py-2.5 text-xs font-black uppercase tracking-wide text-slate-950 shadow-lg shadow-sky-500/20 transition active:scale-[0.98] disabled:opacity-40 sm:text-sm"
+              >
+                <Film className="h-5 w-5 shrink-0" />
+                Exportar MP4 ({config.exportFps}fps • {config.exportBitrateMbps}M)
+              </button>
+              <button
+                type="button"
+                onClick={onDownloadCoverPng}
+                disabled={isExporting}
+                title="Descargar frame actual en alta resolución PNG (sin guías)"
+                className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-extrabold text-slate-200 transition hover:border-sky-400/60 hover:text-white active:scale-95"
+              >
+                <Camera className="h-4 w-4 text-sky-400" />
+                <span className="hidden sm:inline">Portada PNG</span>
+              </button>
+            </div>
           ) : (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sky-300">

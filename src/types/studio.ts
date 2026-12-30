@@ -9,12 +9,14 @@ export type WaveStyle =
   | 'avee_arches'
   | 'reflected_bars'
   | 'trap_ring'
-  | 'neon_border'
   | 'electric_bolts';
 
 export type ParticleKind = 'sparks' | 'dust' | 'rain' | 'bokeh';
 export type HeadlightColorPreset = 'white_cyan' | 'yellow' | 'blue' | 'red';
 export type ColorGradePreset = 'normal' | 'night_blue' | 'warm_cinema';
+export type CornerPosition = 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right';
+export type LogoIntroStyle = 'zoom_glow' | 'flash_pop';
+export type WatermarkMode = 'corner_static' | 'slow_drift';
 
 export type SpeakerLayout = '1' | '2' | '3' | 'custom';
 export type CenterMode = 'logo' | 'text' | 'both' | 'none';
@@ -25,21 +27,30 @@ export interface StudioConfig {
   // Format
   videoFormat: VideoAspectFormat;
 
+  // Pro Export Settings
+  exportFps: 30 | 60;
+  exportBitrateMbps: 12 | 20 | 30;
+  exportFadeInOut: boolean;
+
   // Audio & timing
   audioStartOffsetSeconds: number;
   clipDurationSeconds: number;
+  audioPlaybackRate: number; // 0.85 .. 1.10 (Slowed + Bass)
 
   // Real Bass Boost (Epicenter 50-80 Hz DSP)
   bassBoostEnabled: boolean;
   bassBoostGainDb: number; // 0 .. 12 dB
   bassBoostSubPump: boolean;
 
-  // Background framing & Colorimetry
+  // Background framing, Video Loop & Colorimetry
   backgroundZoom: number;
   backgroundPositionX: number;
   backgroundPositionY: number;
   backgroundDarkness: number;
   backgroundBassPump: number;
+  bgVideoSpeed: number; // 0.25 .. 2.0
+  bgVideoOpacity: number; // 0.1 .. 1.0
+  bgVideoVolume: number; // 0 .. 1.0 (default 0)
   colorContrast: number; // 0.7 .. 1.5
   colorSaturation: number; // 0.4 .. 1.8
   colorTint: ColorGradePreset;
@@ -84,6 +95,28 @@ export interface StudioConfig {
 
   smokeEnabled: boolean;
   smokeDensity: number; // 0.1 .. 1.0
+
+  // Independent "Basshead" Layers (combinable with any wave)
+  neonBorderEnabled: boolean;
+  neonBorderColor: string;
+  neonBorderThickness: number; // 4 .. 24 px
+  neonBorderGlow: number; // 10 .. 50 px
+
+  voltmeterEnabled: boolean;
+  voltmeterColor: 'red' | 'blue';
+  voltmeterCorner: CornerPosition;
+
+  freqMeterEnabled: boolean;
+  freqMeterCorner: CornerPosition;
+
+  underglowEnabled: boolean;
+  underglowY: number; // 40 .. 95 %
+  underglowWidth: number; // 20 .. 90 %
+  underglowColor: string;
+  underglowIntensity: number; // 0.2 .. 1.5
+
+  logoIntroEnabled: boolean;
+  logoIntroStyle: LogoIntroStyle;
 
   // Efectos Avee Player Reactivos
   fxCircularSpectrum: boolean;
@@ -142,6 +175,13 @@ export interface StudioConfig {
   songTitle: string;
   songArtist: string;
 
+  // TikTok / Reels Safe Zone (preview-only) & Anti-theft Watermark
+  safeZoneOverlay: boolean;
+  watermarkEnabled: boolean;
+  watermarkText: string;
+  watermarkOpacity: number; // 0.1 .. 0.7
+  watermarkMode: WatermarkMode;
+
   // Particles
   showParticles: boolean;
   particleType: ParticleKind;
@@ -169,8 +209,13 @@ export function getFormatDimensions(format: VideoAspectFormat): {
 export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   videoFormat: '9:16',
 
+  exportFps: 30,
+  exportBitrateMbps: 12,
+  exportFadeInOut: false,
+
   audioStartOffsetSeconds: 25,
   clipDurationSeconds: 15,
+  audioPlaybackRate: 1.0,
 
   bassBoostEnabled: false,
   bassBoostGainDb: 6.5,
@@ -181,6 +226,9 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   backgroundPositionY: 52,
   backgroundDarkness: 0.36,
   backgroundBassPump: 0.032,
+  bgVideoSpeed: 1.0,
+  bgVideoOpacity: 1.0,
+  bgVideoVolume: 0,
   colorContrast: 1.05,
   colorSaturation: 1.05,
   colorTint: 'normal',
@@ -221,6 +269,27 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
 
   smokeEnabled: false,
   smokeDensity: 0.5,
+
+  neonBorderEnabled: false,
+  neonBorderColor: '#38BDF8',
+  neonBorderThickness: 10,
+  neonBorderGlow: 28,
+
+  voltmeterEnabled: false,
+  voltmeterColor: 'red',
+  voltmeterCorner: 'top_left',
+
+  freqMeterEnabled: false,
+  freqMeterCorner: 'top_right',
+
+  underglowEnabled: false,
+  underglowY: 73,
+  underglowWidth: 58,
+  underglowColor: '#38BDF8',
+  underglowIntensity: 0.95,
+
+  logoIntroEnabled: false,
+  logoIntroStyle: 'zoom_glow',
 
   fxCircularSpectrum: false,
   fxCircularRadius: 195,
@@ -272,6 +341,12 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   showSongCard: false,
   songTitle: 'El Güero Pesado',
   songArtist: 'Epicenter Bass • El Compa MX',
+
+  safeZoneOverlay: false,
+  watermarkEnabled: false,
+  watermarkText: '@ELCOMPAMX',
+  watermarkOpacity: 0.32,
+  watermarkMode: 'slow_drift',
 
   showParticles: true,
   particleType: 'bokeh',
