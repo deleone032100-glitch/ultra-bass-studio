@@ -27,6 +27,7 @@ interface PreviewPanelProps {
   clipDuration: number;
   bassLevel: number;
   isExporting: boolean;
+  wavExporting?: boolean;
   exportProgress: number;
   exportStatus: string;
   exportError: string | null;
@@ -38,6 +39,7 @@ interface PreviewPanelProps {
   onSeek: (sec: number) => void;
   onMoveHeadlight: (side: 'left' | 'right', xPct: number, yPct: number) => void;
   onDownloadCoverPng: () => void;
+  onExportAudioWav: () => void;
   onStartExport: () => void;
   onCancelExport: () => void;
   onShareResult: () => void;
@@ -61,6 +63,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
   clipDuration,
   bassLevel,
   isExporting,
+  wavExporting = false,
   exportProgress,
   exportStatus,
   exportError,
@@ -72,6 +75,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
   onSeek,
   onMoveHeadlight,
   onDownloadCoverPng,
+  onExportAudioWav,
   onStartExport,
   onCancelExport,
   onShareResult,
@@ -362,26 +366,42 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
         {/* Export Section */}
         <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-3">
           {!isExporting ? (
-            <div className="flex gap-2">
+            <div className="space-y-2">
               <button
                 type="button"
                 onClick={onStartExport}
                 disabled={!hasAudio || audioLoading}
-                className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 to-cyan-300 px-3 py-2.5 text-xs font-black uppercase tracking-wide text-slate-950 shadow-lg shadow-sky-500/20 transition active:scale-[0.98] disabled:opacity-40 sm:text-sm"
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 to-cyan-300 px-3 py-2.5 text-xs font-black uppercase tracking-wide text-slate-950 shadow-lg shadow-sky-500/20 transition active:scale-[0.98] disabled:opacity-40 sm:text-sm"
               >
                 <Film className="h-5 w-5 shrink-0" />
                 Exportar MP4 ({config.exportFps}fps • {config.exportBitrateMbps}M)
               </button>
-              <button
-                type="button"
-                onClick={onDownloadCoverPng}
-                disabled={isExporting}
-                title="Descargar frame actual en alta resolución PNG (sin guías)"
-                className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-extrabold text-slate-200 transition hover:border-sky-400/60 hover:text-white active:scale-95"
-              >
-                <Camera className="h-4 w-4 text-sky-400" />
-                <span className="hidden sm:inline">Portada PNG</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={onDownloadCoverPng}
+                  disabled={isExporting}
+                  title="Descargar frame actual en alta resolución PNG (sin guías)"
+                  className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-extrabold text-slate-200 transition hover:border-sky-400/60 hover:text-white active:scale-95"
+                >
+                  <Camera className="h-4 w-4 text-sky-400" />
+                  <span>Portada PNG</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onExportAudioWav}
+                  disabled={!hasAudio || audioLoading || wavExporting}
+                  title="Descargar únicamente el audio procesado (Bass Boost + Slowed + Reverb) en WAV 48 kHz"
+                  className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-950/25 px-3 py-2 text-xs font-extrabold text-emerald-200 transition hover:border-emerald-400 active:scale-95 disabled:opacity-40"
+                >
+                  {wavExporting ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-emerald-300" />
+                  ) : (
+                    <Volume2 className="h-4 w-4 text-emerald-400" />
+                  )}
+                  <span>{wavExporting ? 'Generando WAV...' : 'Solo Audio (WAV)'}</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="space-y-2">

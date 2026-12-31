@@ -4,9 +4,11 @@ import { StudioAudioEngine } from './audio/audioEngine';
 import { analyzeBassAtTime, detectBassDrops, EMPTY_METRICS } from './audio/bassAnalyzer';
 import { ControlsPanel } from './components/ControlsPanel';
 import { PreviewPanel } from './components/PreviewPanel';
+import { TemplateManagerModal } from './components/TemplateManagerModal';
 import {
   detectExportCapabilities,
   downloadVideoBlob,
+  exportAudioWav,
   ExportCapabilities,
   ExportResult,
   exportUltraBassVideo,
@@ -19,11 +21,19 @@ import {
   StudioConfig,
 } from './types/studio';
 import {
-  deleteCustomPreset,
-  loadAllPresets,
-  saveCustomPreset,
-  StudioPreset,
-} from './utils/presets';
+  captureCanvasThumbnail,
+  deleteTemplateById,
+  duplicateTemplate,
+  exportTemplateToJson,
+  getDefaultTemplateId,
+  imageElementToDataUrl,
+  importTemplateFromJsonFile,
+  initAndLoadTemplates,
+  ProTemplate,
+  saveNewTemplate,
+  setDefaultTemplateId as persistDefaultTemplateId,
+  updateExistingTemplate,
+} from './utils/templatesDb';
 
 const PREVIEW_FPS = 30;
 
@@ -57,8 +67,12 @@ export default function App() {
   const configRef = useRef<StudioConfig>(config);
   configRef.current = config;
 
-  const [presets, setPresets] = useState<StudioPreset[]>(() => loadAllPresets());
-  const [selectedPresetId, setSelectedPresetId] = useState<string>('');
+  const [templates, setTemplates] = useState<ProTemplate[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
+  const [defaultTemplateId, setDefaultTemplateIdState] = useState<string | null>(() =>
+    getDefaultTemplateId()
+  );
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const audioEngineRef = useRef<StudioAudioEngine | null>(null);
@@ -68,6 +82,8 @@ export default function App() {
 
   const bgImgRef = useRef<HTMLImageElement | null>(null);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
+  const carouselImagesRef = useRef<HTMLImageElement[]>([]);
+  const carouselUrlsRef = useRef<string[]>([]);
   const logoImgRef = useRef<HTMLImageElement | null>(null);
   const speakerImgRef = useRef<HTMLImageElement | null>(null);
   const audioBufferRef = useRef<AudioBuffer | null>(null);
@@ -78,6 +94,7 @@ export default function App() {
 
   const [bgFileName, setBgFileName] = useState('troka.jpg (muestra)');
   const [hasBgVideo, setHasBgVideo] = useState(false);
+  const [carouselPreviews, setCarouselPreviews] = useState<string[]>([]);
   const [logoFileName, setLogoFileName] = useState('marca_personal.png (muestra)');
   const [speakerFileName, setSpeakerFileName] = useState('Bocina de muestra');
   const [speakerPreviewUrl, setSpeakerPreviewUrl] = useState<string | null>(null);
@@ -88,6 +105,8 @@ export default function App() {
   const [audioLoading, setAudioLoading] = useState(true);
   const [audioTotalDuration, setAudioTotalDuration] = useState(60);
   const [bassDrops, setBassDrops] = useState<number[]>([]);
+  const [compareBypass, setCompareBypass] = useState(false);
+  const [wavExporting, setWavExporting] = useState(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [clipTime, setClipTime] = useState(0);
@@ -170,8 +189,18 @@ export default function App() {
       enabled: config.bassBoostEnabled,
       gainDb: config.bassBoostGainDb,
       subPump: config.bassBoostSubPump,
+      reverbEnabled: config.reverbEnabled,
+      reverbMix: config.reverbMix,
+      bypassAll: compareBypass,
     });
-  }, [config.bassBoostEnabled, config.bassBoostGainDb, config.bassBoostSubPump]);
+  }, [
+    config.bassBoostEnabled,
+    config.bassBoostGainDb,
+    config.bassBoostSubPump,
+    config.reverbEnabled,
+    config.reverbMix,
+    compareBypass,
+  ]);
 
   useEffect(() => {
     audioEngineRef.current?.setPlaybackRate(config.audioPlaybackRate);
@@ -197,41 +226,46 @@ export default function App() {
     }
   }, [isPlaying, isExporting, config.bgVideoSpeed, hasBgVideo]);
 
-  const drawFrameAt = useCallback((currentClipSec: number) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  const drawFrameAt = useCallback(
+    (currentClipSec: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-    const cfg = configRef.current;
-    const buf = audioBufferRef.current;
-    const rate = Math.max(0.5, Math.min(1.5, cfg.audioPlaybackRate || 1.0));
-    const absTime = cfg.audioStartOffsetSeconds + currentClipSec * rate;
+      const cfg = configRef.current;
+      const buf = audioBufferRef.current;
+      const rate = Math.max(0.5, Math.min(1.5, cfg.audioPlaybackRate || 1.0));
+      const absTime = cfg.audioStartOffsetSeconds + currentClipSec * rate;
 
-    const metrics = buf
-      ? analyzeBassAtTime(buf, absTime, PREVIEW_FPS, {
-          sensitivity: cfg.sensitivity,
-          smoothing: cfg.smoothing,
-          bassFocus: cfg.bassFocus,
-          bassThreshold: cfg.bassThreshold,
-        })
-      : EMPTY_METRICS;
+      const metrics = buf
+        ? analyzeBassAtTime(buf, absTime, PREVIEW_FPS, {
+            sensitivity: cfg.sensitivity,
+            smoothing: cfg.smoothing,
+            bassFocus: cfg.bassFocus,
+            bassThreshold: cfg.bassThreshold,
+          })
+        : EMPTY_METRICS;
 
-    renderUltraBassFrame({
-      ctx,
-      config: cfg,
-      metrics,
-      backgroundImg: bgImgRef.current,
-      backgroundVideo: bgVideoRef.current,
-      logoImg: logoImgRef.current,
-      speakerImg: speakerImgRef.current,
-      clipTimeSec: currentClipSec,
-      clipDurationSec: cfg.clipDurationSeconds,
-      fps: PREVIEW_FPS,
-    });
+      renderUltraBassFrame({
+        ctx,
+        config: cfg,
+        metrics,
+        backgroundImg: bgImgRef.current,
+        backgroundVideo: bgVideoRef.current,
+        backgroundImages: carouselImagesRef.current,
+        bassDrops,
+        logoImg: logoImgRef.current,
+        speakerImg: speakerImgRef.current,
+        clipTimeSec: currentClipSec,
+        clipDurationSec: cfg.clipDurationSeconds,
+        fps: PREVIEW_FPS,
+      });
 
-    setBassLevel(Math.min(1, metrics.bassEnergy));
-  }, []);
+      setBassLevel(Math.min(1, metrics.bassEnergy));
+    },
+    [bassDrops]
+  );
 
   useEffect(() => {
     if (!isPlaying) {
@@ -288,32 +322,228 @@ export default function App() {
     []
   );
 
-  const handleSelectPreset = useCallback(
+  const applyTemplateQuick = useCallback(async (tpl: ProTemplate) => {
+    setSelectedTemplateId(tpl.id);
+    setConfig({ ...DEFAULT_STUDIO_CONFIG, ...tpl.config });
+
+    // Restore persisted logo PNG if present (without clearing loaded song or background)
+    if (tpl.logoDataUrl) {
+      try {
+        const img = await loadImageFromUrl(tpl.logoDataUrl);
+        if (logoObjectUrlRef.current) URL.revokeObjectURL(logoObjectUrlRef.current);
+        logoObjectUrlRef.current = null;
+        logoImgRef.current = img;
+        setHasLogo(true);
+        setLogoFileName(`Plantilla: ${tpl.name}`);
+      } catch {
+        // Keep current logo if dataUrl fails
+      }
+    }
+
+    // Restore persisted custom subwoofer PNG if present
+    if (tpl.speakerDataUrl) {
+      try {
+        const spImg = await loadImageFromUrl(tpl.speakerDataUrl);
+        if (speakerObjectUrlRef.current) URL.revokeObjectURL(speakerObjectUrlRef.current);
+        speakerObjectUrlRef.current = null;
+        speakerImgRef.current = spImg;
+        setSpeakerPreviewUrl(tpl.speakerDataUrl);
+        setHasCustomSpeaker(true);
+        setSpeakerFileName(`Plantilla: ${tpl.name}`);
+      } catch {
+        // Keep current speaker
+      }
+    }
+
+    // Restore optional background ONLY if explicitly saved in the template
+    if (tpl.backgroundDataUrl) {
+      try {
+        const bgImg = await loadImageFromUrl(tpl.backgroundDataUrl);
+        if (bgObjectUrlRef.current) URL.revokeObjectURL(bgObjectUrlRef.current);
+        bgVideoRef.current?.pause();
+        bgVideoRef.current = null;
+        bgObjectUrlRef.current = null;
+        bgImgRef.current = bgImg;
+        setHasBgVideo(false);
+        setBgFileName(`Plantilla: ${tpl.name}`);
+      } catch {
+        // Keep current background
+      }
+    }
+
+    setAssetVersion((v) => v + 1);
+  }, []);
+
+  // Load IndexedDB templates on startup & auto-apply default template if marked (★)
+  useEffect(() => {
+    let cancelled = false;
+    void initAndLoadTemplates().then(async (list) => {
+      if (cancelled) return;
+      setTemplates(list);
+      const defId = getDefaultTemplateId();
+      if (defId) {
+        const found = list.find((t) => t.id === defId);
+        if (found) {
+          await applyTemplateQuick(found);
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [applyTemplateQuick]);
+
+  const handleSelectTemplate = useCallback(
     (id: string) => {
-      setSelectedPresetId(id);
-      if (!id) return;
-      const found = presets.find((p) => p.id === id);
+      if (!id) {
+        setSelectedTemplateId('');
+        return;
+      }
+      const found = templates.find((p) => p.id === id);
       if (found) {
-        setConfig({ ...DEFAULT_STUDIO_CONFIG, ...found.config });
+        void applyTemplateQuick(found);
       }
     },
-    [presets]
+    [templates, applyTemplateQuick]
   );
 
-  const handleSavePreset = useCallback(
-    (name: string) => {
-      const updated = saveCustomPreset(name, configRef.current);
-      setPresets(updated);
-      const newest = updated[updated.length - 1];
-      if (newest) setSelectedPresetId(newest.id);
+  const handleSaveNewTemplate = useCallback(async (name: string, includeBackground = false) => {
+    const logoDataUrl = imageElementToDataUrl(logoImgRef.current, 900, 'image/png');
+    const speakerDataUrl = hasCustomSpeaker
+      ? imageElementToDataUrl(speakerImgRef.current, 800, 'image/png')
+      : null;
+    const backgroundDataUrl = includeBackground
+      ? imageElementToDataUrl(bgImgRef.current, 1280, 'image/jpeg', 0.85)
+      : null;
+    const thumbnailDataUrl = captureCanvasThumbnail(canvasRef.current, 240);
+
+    const { created, all } = await saveNewTemplate({
+      name,
+      config: configRef.current,
+      logoDataUrl,
+      speakerDataUrl,
+      backgroundDataUrl,
+      thumbnailDataUrl,
+    });
+    setTemplates(all);
+    setSelectedTemplateId(created.id);
+  }, [hasCustomSpeaker]);
+
+  const handleOverwriteTemplate = useCallback(
+    async (tpl: ProTemplate, includeBackground = false) => {
+      const logoDataUrl = imageElementToDataUrl(logoImgRef.current, 900, 'image/png');
+      const speakerDataUrl = hasCustomSpeaker
+        ? imageElementToDataUrl(speakerImgRef.current, 800, 'image/png')
+        : null;
+      const backgroundDataUrl = includeBackground
+        ? imageElementToDataUrl(bgImgRef.current, 1280, 'image/jpeg', 0.85)
+        : tpl.backgroundDataUrl ?? null;
+      const thumbnailDataUrl = captureCanvasThumbnail(canvasRef.current, 240);
+
+      const all = await updateExistingTemplate(tpl, {
+        config: configRef.current,
+        logoDataUrl,
+        speakerDataUrl,
+        backgroundDataUrl,
+        thumbnailDataUrl,
+      });
+      setTemplates(all);
     },
-    []
+    [hasCustomSpeaker]
   );
 
-  const handleDeletePreset = useCallback((id: string) => {
-    const updated = deleteCustomPreset(id);
-    setPresets(updated);
-    setSelectedPresetId('');
+  const handleRenameTemplate = useCallback(async (tpl: ProTemplate, nextName: string) => {
+    const all = await updateExistingTemplate(tpl, { name: nextName });
+    setTemplates(all);
+  }, []);
+
+  const handleDuplicateTemplate = useCallback(async (tpl: ProTemplate) => {
+    const { duplicated, all } = await duplicateTemplate(tpl);
+    setTemplates(all);
+    setSelectedTemplateId(duplicated.id);
+  }, []);
+
+  const handleDeleteTemplateById = useCallback(async (id: string) => {
+    const all = await deleteTemplateById(id);
+    setTemplates(all);
+    setSelectedTemplateId((prev) => (prev === id ? '' : prev));
+    setDefaultTemplateIdState(getDefaultTemplateId());
+  }, []);
+
+  const handleToggleDefaultTemplate = useCallback((tpl: ProTemplate) => {
+    const current = getDefaultTemplateId();
+    const next = current === tpl.id ? null : tpl.id;
+    persistDefaultTemplateId(next);
+    setDefaultTemplateIdState(next);
+  }, []);
+
+  const handleImportTemplateJson = useCallback(
+    async (file: File) => {
+      try {
+        const { imported, all } = await importTemplateFromJsonFile(file);
+        setTemplates(all);
+        await applyTemplateQuick(imported);
+      } catch {
+        setExportError('No se pudo importar el archivo JSON de plantilla.');
+      }
+    },
+    [applyTemplateQuick]
+  );
+
+  const handleSelectCarouselFiles = useCallback(async (files: FileList) => {
+    const picked = Array.from(files).slice(0, 6);
+    if (picked.length === 0) return;
+
+    carouselUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    const urls: string[] = [];
+    const imgs: HTMLImageElement[] = [];
+
+    for (const f of picked) {
+      const url = URL.createObjectURL(f);
+      try {
+        const img = await loadImageFromUrl(url);
+        urls.push(url);
+        imgs.push(img);
+      } catch {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    carouselUrlsRef.current = urls;
+    carouselImagesRef.current = imgs;
+    setCarouselPreviews(urls);
+    if (imgs.length > 0) {
+      setConfig((prev) => ({ ...prev, autoDropCarouselEnabled: true }));
+    }
+    setAssetVersion((v) => v + 1);
+  }, []);
+
+  const handleClearCarousel = useCallback(() => {
+    carouselUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    carouselUrlsRef.current = [];
+    carouselImagesRef.current = [];
+    setCarouselPreviews([]);
+    setConfig((prev) => ({ ...prev, autoDropCarouselEnabled: false }));
+    setAssetVersion((v) => v + 1);
+  }, []);
+
+  const handleExportAudioWav = useCallback(async () => {
+    const buf = audioBufferRef.current;
+    if (!buf || wavExporting) return;
+    setWavExporting(true);
+    setExportError(null);
+    try {
+      const { blob, filename } = await exportAudioWav(configRef.current, buf);
+      downloadVideoBlob(blob, filename);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Error al exportar audio WAV.');
+    } finally {
+      setWavExporting(false);
+    }
+  }, [wavExporting]);
+
+  const handleToggleCompareBypass = useCallback(() => {
+    setCompareBypass((prev) => !prev);
   }, []);
 
   const handleTogglePlay = useCallback(() => {
@@ -531,6 +761,8 @@ export default function App() {
         audioContext: audioCtx,
         backgroundImg: bgImgRef.current,
         backgroundVideo: bgVideoRef.current,
+        backgroundImages: carouselImagesRef.current,
+        bassDrops,
         logoImg: logoImgRef.current,
         speakerImg: speakerImgRef.current,
         fps: configRef.current.exportFps,
@@ -551,7 +783,7 @@ export default function App() {
       setIsExporting(false);
       exportAbortRef.current = null;
     }
-  }, [enginePreference]);
+  }, [enginePreference, bassDrops]);
 
   const handleCancelExport = useCallback(() => {
     exportAbortRef.current?.abort();
@@ -569,7 +801,7 @@ export default function App() {
 
   const handleResetDefaults = useCallback(() => {
     setConfig(DEFAULT_STUDIO_CONFIG);
-    setSelectedPresetId('');
+    setSelectedTemplateId('');
   }, []);
 
   return (
@@ -582,7 +814,7 @@ export default function App() {
           </div>
           <div>
             <h1 className="text-sm font-black tracking-wide text-white sm:text-base">
-              ULTRA BASS STUDIO
+              ULTRA BASS STUDIO <span className="text-sky-400">PRO v2</span>
             </h1>
             <p className="text-[11px] text-slate-400">
               Editor {config.videoFormat} • 100% en tu iPad (Canvas + Web Audio)
@@ -607,6 +839,7 @@ export default function App() {
             clipDuration={config.clipDurationSeconds}
             bassLevel={bassLevel}
             isExporting={isExporting}
+            wavExporting={wavExporting}
             exportProgress={exportProgress}
             exportStatus={exportStatus}
             exportError={exportError}
@@ -618,6 +851,7 @@ export default function App() {
             onSeek={handleSeek}
             onMoveHeadlight={handleMoveHeadlight}
             onDownloadCoverPng={handleDownloadCoverPng}
+            onExportAudioWav={handleExportAudioWav}
             onStartExport={handleStartExport}
             onCancelExport={handleCancelExport}
             onShareResult={handleShareResult}
@@ -628,10 +862,12 @@ export default function App() {
         <div className="lg:col-span-7 lg:h-full lg:overflow-hidden">
           <ControlsPanel
             config={config}
-            presets={presets}
-            selectedPresetId={selectedPresetId}
+            templates={templates}
+            selectedTemplateId={selectedTemplateId}
+            defaultTemplateId={defaultTemplateId}
             bgFileName={bgFileName}
             hasBgVideo={hasBgVideo}
+            carouselPreviews={carouselPreviews}
             audioFileName={audioFileName}
             logoFileName={logoFileName}
             speakerFileName={speakerFileName}
@@ -640,15 +876,22 @@ export default function App() {
             hasCustomSpeaker={hasCustomSpeaker}
             hasAudio={hasAudio}
             audioTotalDuration={audioTotalDuration}
+            clipTime={clipTime}
             bassDrops={bassDrops}
+            compareBypass={compareBypass}
             enginePreference={enginePreference}
             onUpdateConfig={handleUpdateConfig}
-            onSelectPreset={handleSelectPreset}
-            onSavePreset={handleSavePreset}
-            onDeletePreset={handleDeletePreset}
+            onSelectTemplate={handleSelectTemplate}
+            onSaveTemplateQuick={(name) => void handleSaveNewTemplate(name, false)}
+            onOpenTemplateManager={() => setTemplateModalOpen(true)}
+            onDeleteTemplate={(id) => void handleDeleteTemplateById(id)}
             onSelectBackgroundFile={handleSelectBackgroundFile}
+            onSelectCarouselFiles={handleSelectCarouselFiles}
+            onClearCarousel={handleClearCarousel}
             onSelectAudioFile={handleSelectAudioFile}
             onDetectBassDrops={handleDetectBassDrops}
+            onToggleCompareBypass={handleToggleCompareBypass}
+            onExportAudioWav={handleExportAudioWav}
             onSelectLogoFile={handleSelectLogoFile}
             onClearLogo={handleClearLogo}
             onSelectSpeakerFile={handleSelectSpeakerFile}
@@ -658,6 +901,23 @@ export default function App() {
           />
         </div>
       </main>
+
+      <TemplateManagerModal
+        open={templateModalOpen}
+        templates={templates}
+        selectedTemplateId={selectedTemplateId}
+        defaultTemplateId={defaultTemplateId}
+        onClose={() => setTemplateModalOpen(false)}
+        onApplyTemplate={(tpl) => void applyTemplateQuick(tpl)}
+        onSaveNewTemplate={(name, includeBg) => void handleSaveNewTemplate(name, includeBg)}
+        onOverwriteTemplate={(tpl, includeBg) => void handleOverwriteTemplate(tpl, includeBg)}
+        onRenameTemplate={(tpl, nextName) => void handleRenameTemplate(tpl, nextName)}
+        onDuplicateTemplate={(tpl) => void handleDuplicateTemplate(tpl)}
+        onDeleteTemplate={(tpl) => void handleDeleteTemplateById(tpl.id)}
+        onToggleDefaultTemplate={handleToggleDefaultTemplate}
+        onExportJson={exportTemplateToJson}
+        onImportJson={(f) => void handleImportTemplateJson(f)}
+      />
     </div>
   );
 }

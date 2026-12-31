@@ -3,8 +3,12 @@ import {
   Activity,
   BarChart3,
   BookmarkPlus,
+  Camera,
   ChevronDown,
   ChevronUp,
+  CloudRain,
+  Disc3,
+  FolderOpen,
   Gauge,
   Image as ImageIcon,
   Lightbulb,
@@ -22,30 +26,35 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  CarStereoLedColor,
   CenterMode,
+  ClimateStyle,
   ColorGradePreset,
   CornerPosition,
   CountdownFormat,
   ExportEnginePreference,
   HeadlightColorPreset,
   LogoIntroStyle,
+  LyricStyle,
   ParticleKind,
   SpeakerLayout,
   StudioConfig,
   WatermarkMode,
   WaveStyle,
 } from '../types/studio';
-import { StudioPreset } from '../utils/presets';
+import { ProTemplate } from '../utils/templatesDb';
 import { TouchSlider } from './ui/TouchSlider';
 
-type TabKey = 'media' | 'wave' | 'brand' | 'effects';
+type TabKey = 'media' | 'wave' | 'brand' | 'effects' | 'audio';
 
 interface ControlsPanelProps {
   config: StudioConfig;
-  presets: StudioPreset[];
-  selectedPresetId: string;
+  templates: ProTemplate[];
+  selectedTemplateId: string;
+  defaultTemplateId: string | null;
   bgFileName: string;
   hasBgVideo: boolean;
+  carouselPreviews: string[];
   audioFileName: string;
   logoFileName: string;
   speakerFileName: string;
@@ -54,15 +63,22 @@ interface ControlsPanelProps {
   hasCustomSpeaker: boolean;
   hasAudio: boolean;
   audioTotalDuration: number;
+  clipTime: number;
   bassDrops: number[];
+  compareBypass: boolean;
   enginePreference: ExportEnginePreference;
   onUpdateConfig: <K extends keyof StudioConfig>(key: K, value: StudioConfig[K]) => void;
-  onSelectPreset: (id: string) => void;
-  onSavePreset: (name: string) => void;
-  onDeletePreset: (id: string) => void;
+  onSelectTemplate: (id: string) => void;
+  onSaveTemplateQuick: (name: string) => void;
+  onOpenTemplateManager: () => void;
+  onDeleteTemplate: (id: string) => void;
   onSelectBackgroundFile: (file: File) => void;
+  onSelectCarouselFiles: (files: FileList) => void;
+  onClearCarousel: () => void;
   onSelectAudioFile: (file: File) => void;
   onDetectBassDrops: () => void;
+  onToggleCompareBypass: () => void;
+  onExportAudioWav: () => void;
   onSelectLogoFile: (file: File) => void;
   onClearLogo: () => void;
   onSelectSpeakerFile: (file: File) => void;
@@ -83,6 +99,18 @@ const WAVE_STYLES: Array<{ value: WaveStyle; label: string; desc: string }> = [
   { value: 'epicenter_pulse', label: 'Pulso Epicenter', desc: 'Curva suave sub-bajos' },
   { value: 'oscilloscope_split', label: 'Osciloscopio Split', desc: 'Alas eléctricas + hueco' },
   { value: 'avee_arches', label: 'Arcos + Reproductor Avee', desc: 'Arcos ( ) + controles' },
+  { value: 'auto_tachometer', label: 'Velocímetro Auto', desc: 'Tacómetro RPM zona roja' },
+  { value: 'eq_3d_floor', label: 'Ecualizador 3D (Piso)', desc: 'Barras 3D en el asfalto' },
+  { value: 'plasma_bolt', label: 'Rayo / Plasma', desc: 'Descarga eléctrica viva' },
+];
+
+const CLIMATE_STYLES: Array<{ value: ClimateStyle; label: string }> = [
+  { value: 'normal', label: 'Normal / Noche' },
+  { value: 'golden_hour', label: 'Atardecer Dorado' },
+  { value: 'daylight_pro', label: 'Día Limpio' },
+  { value: 'rain_storm', label: 'Lluvia y Tormenta' },
+  { value: 'desert_dust', label: 'Desierto / Terracería' },
+  { value: 'retro_vhs', label: 'Retro 90s / VHS' },
 ];
 
 const CORNER_POSITIONS: Array<{ value: CornerPosition; label: string }> = [
@@ -146,10 +174,12 @@ const TouchToggle: React.FC<{
 
 export const ControlsPanel: React.FC<ControlsPanelProps> = ({
   config,
-  presets,
-  selectedPresetId,
+  templates,
+  selectedTemplateId,
+  defaultTemplateId,
   bgFileName,
   hasBgVideo,
+  carouselPreviews,
   audioFileName,
   logoFileName,
   speakerFileName,
@@ -158,15 +188,22 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
   hasCustomSpeaker,
   hasAudio,
   audioTotalDuration,
+  clipTime,
   bassDrops,
+  compareBypass,
   enginePreference,
   onUpdateConfig,
-  onSelectPreset,
-  onSavePreset,
-  onDeletePreset,
+  onSelectTemplate,
+  onSaveTemplateQuick,
+  onOpenTemplateManager,
+  onDeleteTemplate,
   onSelectBackgroundFile,
+  onSelectCarouselFiles,
+  onClearCarousel,
   onSelectAudioFile,
   onDetectBassDrops,
+  onToggleCompareBypass,
+  onExportAudioWav,
   onSelectLogoFile,
   onClearLogo,
   onSelectSpeakerFile,
@@ -176,29 +213,31 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<TabKey>('wave');
   const [aveePanelOpen, setAveePanelOpen] = useState(false);
+  const [lyricSyncCursor, setLyricSyncCursor] = useState(0);
 
-  const selectedPreset = presets.find((p) => p.id === selectedPresetId);
-  const canDeleteSelected = Boolean(selectedPreset && !selectedPreset.builtIn);
+  const selectedTemplate = templates.find((p) => p.id === selectedTemplateId);
+  const canDeleteSelected = Boolean(selectedTemplate && !selectedTemplate.builtIn);
 
   const maxOffset = Math.max(0, Math.floor(audioTotalDuration > 5 ? audioTotalDuration - 5 : 180));
 
   const tabs: Array<{ id: TabKey; label: string; icon: React.ReactNode }> = [
     { id: 'media', label: 'Medios', icon: <Music className="h-4 w-4" /> },
     { id: 'wave', label: 'Onda y Bajos', icon: <Activity className="h-4 w-4" /> },
-    { id: 'brand', label: 'Marca', icon: <Type className="h-4 w-4" /> },
+    { id: 'brand', label: 'Letras y Marca', icon: <Type className="h-4 w-4" /> },
     { id: 'effects', label: 'Efectos', icon: <Sparkles className="h-4 w-4" /> },
+    { id: 'audio', label: 'Audio', icon: <Volume2 className="h-4 w-4" /> },
   ];
 
   const handlePromptSavePreset = () => {
-    const name = window.prompt('Nombre para guardar este preset:', 'Mi Troca Pro');
+    const name = window.prompt('Nombre para guardar esta plantilla:', 'Mi Troca Pro');
     if (name && name.trim()) {
-      onSavePreset(name.trim());
+      onSaveTemplateQuick(name.trim());
     }
   };
 
   return (
     <section className="flex flex-col rounded-3xl border border-slate-800/90 bg-slate-900/60 shadow-2xl backdrop-blur-md lg:h-full lg:overflow-hidden">
-      {/* 1. QUICK-FLOW TOP BAR (9:16 / 16:9 + Presets Guardados) */}
+      {/* 1. QUICK-FLOW TOP BAR (9:16 / 16:9 + Gestor de Plantillas Pro) */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/60 px-3 py-2.5">
         {/* Format Selector */}
         <div className="flex items-center gap-1.5">
@@ -224,21 +263,31 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
           </div>
         </div>
 
-        {/* Presets Guardados (localStorage) */}
-        <div className="flex flex-1 items-center justify-end gap-1.5">
+        {/* Plantillas Pro (IndexedDB) */}
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-1.5">
           <select
-            aria-label="Presets Guardados"
-            value={selectedPresetId}
-            onChange={(e) => onSelectPreset(e.target.value)}
-            className="min-h-[36px] max-w-[170px] flex-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-slate-100 outline-none focus:border-sky-400"
+            aria-label="Plantillas Pro"
+            value={selectedTemplateId}
+            onChange={(e) => onSelectTemplate(e.target.value)}
+            className="min-h-[36px] max-w-[165px] flex-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-slate-100 outline-none focus:border-sky-400"
           >
-            <option value="">Presets guardados...</option>
-            {presets.map((p) => (
+            <option value="">Plantillas Pro...</option>
+            {templates.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.builtIn ? `★ ${p.name}` : p.name}
+                {p.id === defaultTemplateId ? '★ ' : p.builtIn ? '◆ ' : ''}
+                {p.name}
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={onOpenTemplateManager}
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-2.5 text-xs font-extrabold text-cyan-200 active:scale-95"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>Plantillas</span>
+          </button>
 
           <button
             type="button"
@@ -252,8 +301,8 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
           {canDeleteSelected && (
             <button
               type="button"
-              onClick={() => onDeletePreset(selectedPresetId)}
-              aria-label="Borrar preset seleccionado"
+              onClick={() => onDeleteTemplate(selectedTemplateId)}
+              aria-label="Borrar plantilla seleccionada"
               className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border border-rose-500/40 bg-rose-500/15 text-rose-300 active:scale-95"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -262,8 +311,8 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
         </div>
       </div>
 
-      {/* Touch Tab Bar */}
-      <div className="grid grid-cols-4 gap-1.5 border-b border-slate-800 p-2.5">
+      {/* Touch Tab Bar (5 tabs) */}
+      <div className="grid grid-cols-5 gap-1 border-b border-slate-800 p-2">
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
           return (
@@ -271,14 +320,14 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-2xl px-2 py-1.5 text-xs font-bold transition sm:flex-row sm:gap-1.5 ${
+              className={`flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-2xl px-1.5 py-1.5 text-[11px] font-bold transition sm:flex-row sm:gap-1.5 sm:text-xs ${
                 active
                   ? 'bg-sky-500 text-slate-950 shadow-md shadow-sky-500/25'
                   : 'bg-slate-800/70 text-slate-300 hover:bg-slate-800'
               }`}
             >
               {tab.icon}
-              <span>{tab.label}</span>
+              <span className="truncate">{tab.label}</span>
             </button>
           );
         })}
@@ -346,6 +395,70 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                   />
                 </div>
               )}
+
+              {/* Carrusel Auto-Drop (2 a 6 fotos) */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-extrabold text-white">
+                      Carrusel Auto-Drop (2 a 6 fotos)
+                    </span>
+                    <p className="text-[10px] text-slate-400">
+                      Cambia de foto automáticamente en cada golpe fuerte de Auto-Beat
+                    </p>
+                  </div>
+                  <TouchToggle
+                    checked={config.autoDropCarouselEnabled}
+                    label="Activar Carrusel Auto-Drop"
+                    onChange={(v) => onUpdateConfig('autoDropCarouselEnabled', v)}
+                  />
+                </div>
+
+                {config.autoDropCarouselEnabled && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex gap-2">
+                      <label className="flex min-h-[40px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-amber-400/50 bg-amber-500/10 px-3 text-xs font-bold text-amber-200 active:scale-[0.98]">
+                        <Upload className="h-3.5 w-3.5" />
+                        Subir 2-6 fotos ({carouselPreviews.length}/6)
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/*,.jpg,.jpeg,.png,.webp"
+                          className="hidden"
+                          onChange={(e) => {
+                            if (e.target.files && e.target.files.length > 0) {
+                              onSelectCarouselFiles(e.target.files);
+                            }
+                            e.currentTarget.value = '';
+                          }}
+                        />
+                      </label>
+                      {carouselPreviews.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={onClearCarousel}
+                          aria-label="Limpiar carrusel"
+                          className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-300"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                    {carouselPreviews.length > 0 && (
+                      <div className="flex gap-1.5 overflow-x-auto pb-1">
+                        {carouselPreviews.map((url, idx) => (
+                          <img
+                            key={`${url}-${idx}`}
+                            src={url}
+                            alt={`Foto ${idx + 1}`}
+                            className="h-12 w-12 shrink-0 rounded-lg border border-slate-700 object-cover"
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
 
               <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
                 <TouchSlider
@@ -1171,6 +1284,80 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* 6. Aguja VU Analógica retro */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-extrabold text-white">
+                      Aguja VU Analógica retro
+                    </span>
+                    <p className="text-[10px] text-slate-400">
+                      Medidor vintage iluminado con aguja que rebota con el bajo
+                    </p>
+                  </div>
+                  <TouchToggle
+                    checked={config.analogVuEnabled}
+                    label="Activar Aguja VU Analógica"
+                    onChange={(v) => onUpdateConfig('analogVuEnabled', v)}
+                  />
+                </div>
+                {config.analogVuEnabled && (
+                  <div className="grid grid-cols-4 gap-1.5 pt-1">
+                    {CORNER_POSITIONS.map((cp) => (
+                      <button
+                        key={cp.value}
+                        type="button"
+                        onClick={() => onUpdateConfig('analogVuCorner', cp.value)}
+                        className={`min-h-[34px] rounded-lg border text-[11px] font-bold transition ${
+                          config.analogVuCorner === cp.value
+                            ? 'border-amber-400 bg-amber-500/20 text-white'
+                            : 'border-slate-700 bg-slate-950 text-slate-400'
+                        }`}
+                      >
+                        {cp.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 7. Contador digital dB SPL */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-extrabold text-white">
+                      Contador digital dB SPL (ej. 146.4 dB)
+                    </span>
+                    <p className="text-[10px] text-slate-400">
+                      Medidor de presión sonora en tiempo real
+                    </p>
+                  </div>
+                  <TouchToggle
+                    checked={config.splMeterEnabled}
+                    label="Activar Contador dB SPL"
+                    onChange={(v) => onUpdateConfig('splMeterEnabled', v)}
+                  />
+                </div>
+                {config.splMeterEnabled && (
+                  <div className="grid grid-cols-4 gap-1.5 pt-1">
+                    {CORNER_POSITIONS.map((cp) => (
+                      <button
+                        key={cp.value}
+                        type="button"
+                        onClick={() => onUpdateConfig('splMeterCorner', cp.value)}
+                        className={`min-h-[34px] rounded-lg border text-[11px] font-bold transition ${
+                          config.splMeterCorner === cp.value
+                            ? 'border-sky-400 bg-sky-500/20 text-white'
+                            : 'border-slate-700 bg-slate-950 text-slate-400'
+                        }`}
+                      >
+                        {cp.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Collapsible Card: Ajustes de Arcos y Reproductor Avee */}
@@ -1458,6 +1645,170 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
 
         {activeTab === 'brand' && (
           <>
+            {/* Letras Sincronizadas (Modo Lyric Video) */}
+            <div className="space-y-3 rounded-2xl border border-amber-500/35 bg-slate-950/65 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">
+                    Letras Sincronizadas (Lyric Video)
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Pega líneas, importa .lrc o marca tiempos en vivo con el botón
+                  </p>
+                </div>
+                <TouchToggle
+                  checked={config.lyricsEnabled}
+                  label="Activar letras en pantalla"
+                  onChange={(v) => onUpdateConfig('lyricsEnabled', v)}
+                />
+              </div>
+
+              <textarea
+                rows={4}
+                value={config.lyricsRawText}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  onUpdateConfig('lyricsRawText', raw);
+                  const lines = raw
+                    .split(/\r?\n/)
+                    .map((l) => l.trim())
+                    .filter(Boolean);
+                  const parsed = lines.map((line, i) => {
+                    const lrcMatch = line.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/);
+                    if (lrcMatch) {
+                      const mins = parseInt(lrcMatch[1], 10);
+                      const secs = parseFloat(lrcMatch[2]);
+                      return { timeSec: mins * 60 + secs, text: lrcMatch[3] };
+                    }
+                    const existing = config.lyricsLines[i];
+                    return {
+                      timeSec: existing ? existing.timeSec : i * 3.0,
+                      text: line,
+                    };
+                  });
+                  onUpdateConfig('lyricsLines', parsed);
+                }}
+                placeholder={'Pega la letra línea por línea o en formato [00:05.0]...\nEmpecé desde cero,\nsin hacer tanto ruido...'}
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 text-xs font-medium text-white outline-none focus:border-amber-400"
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={config.lyricsLines.length === 0}
+                  onClick={() => {
+                    const idx = Math.min(config.lyricsLines.length - 1, lyricSyncCursor);
+                    const nextLines = config.lyricsLines.map((ln, i) =>
+                      i === idx ? { ...ln, timeSec: Number(clipTime.toFixed(2)) } : ln
+                    );
+                    onUpdateConfig('lyricsLines', nextLines);
+                    if (!config.lyricsEnabled) onUpdateConfig('lyricsEnabled', true);
+                    setLyricSyncCursor((c) => (c + 1 >= config.lyricsLines.length ? 0 : c + 1));
+                  }}
+                  className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 text-xs font-black text-slate-950 transition active:scale-95 disabled:opacity-40"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  Marcar siguiente línea ({Math.min(lyricSyncCursor + 1, Math.max(1, config.lyricsLines.length))}/{Math.max(1, config.lyricsLines.length)}) @ {clipTime.toFixed(1)}s
+                </button>
+
+                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-bold text-slate-200">
+                  <Upload className="h-3.5 w-3.5 text-amber-300" />
+                  Importar .lrc
+                  <input
+                    type="file"
+                    accept=".lrc,.txt,text/plain"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const txt = await f.text();
+                      onUpdateConfig('lyricsRawText', txt);
+                      const parsed = txt
+                        .split(/\r?\n/)
+                        .map((l) => l.trim())
+                        .filter(Boolean)
+                        .map((line, i) => {
+                          const m = line.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/);
+                          if (m) {
+                            return {
+                              timeSec: parseInt(m[1], 10) * 60 + parseFloat(m[2]),
+                              text: m[3],
+                            };
+                          }
+                          return { timeSec: i * 3, text: line };
+                        });
+                      onUpdateConfig('lyricsLines', parsed);
+                      onUpdateConfig('lyricsEnabled', true);
+                      setLyricSyncCursor(0);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'neon_glow', label: 'Neon Glow' },
+                    { id: 'clean_subtitle', label: 'Subtítulo Limpio' },
+                    { id: 'corrido_style', label: 'Estilo Corrido' },
+                  ] as Array<{ id: LyricStyle; label: string }>
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => onUpdateConfig('lyricsStyle', st.id)}
+                    className={`min-h-[38px] rounded-xl border px-2 text-xs font-bold transition ${
+                      config.lyricsStyle === st.id
+                        ? 'border-amber-400 bg-amber-500/20 text-white'
+                        : 'border-slate-700 bg-slate-900 text-slate-400'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <TouchSlider
+                  label="Posición vertical (Y)"
+                  value={config.lyricsY}
+                  min={12}
+                  max={88}
+                  step={1}
+                  unit="%"
+                  onChange={(v) => onUpdateConfig('lyricsY', v)}
+                />
+                <TouchSlider
+                  label="Tamaño de fuente"
+                  value={config.lyricsFontSize}
+                  min={28}
+                  max={78}
+                  step={1}
+                  unit="px"
+                  onChange={(v) => onUpdateConfig('lyricsFontSize', v)}
+                />
+                <TouchSlider
+                  label="Retardo / Ajuste tiempo"
+                  value={config.lyricsTimeOffset}
+                  min={-3}
+                  max={3}
+                  step={0.1}
+                  formatValue={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}s`}
+                  onChange={(v) => onUpdateConfig('lyricsTimeOffset', v)}
+                />
+                <TouchSlider
+                  label="Pulso reactivo al bajo"
+                  value={config.lyricsBassPulse}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateConfig('lyricsBassPulse', v)}
+                />
+              </div>
+            </div>
+
             {/* Top Capsule Controls */}
             <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between">
@@ -1733,6 +2084,199 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
 
         {activeTab === 'effects' && (
           <>
+            {/* Ambiente / Estilo Visual */}
+            <div className="space-y-3 rounded-2xl border border-amber-500/30 bg-slate-950/65 p-4">
+              <div className="flex items-center gap-2">
+                <CloudRain className="h-5 w-5 text-amber-400" />
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">Ambiente / Estilo Visual</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Clima y atmósfera reactiva al bajo (Golden Hour, Día Limpio, Tormenta, VHS)
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {CLIMATE_STYLES.map((cs) => (
+                  <button
+                    key={cs.value}
+                    type="button"
+                    onClick={() => onUpdateConfig('climateStyle', cs.value)}
+                    className={`min-h-[40px] rounded-xl border px-2 text-xs font-bold transition ${
+                      config.climateStyle === cs.value
+                        ? 'border-amber-400 bg-amber-500/20 text-white'
+                        : 'border-slate-700 bg-slate-900 text-slate-300'
+                    }`}
+                  >
+                    {cs.label}
+                  </button>
+                ))}
+              </div>
+              {config.climateStyle !== 'normal' && (
+                <TouchSlider
+                  label="Intensidad de ambiente"
+                  value={config.climateIntensity}
+                  min={0.2}
+                  max={1.5}
+                  step={0.05}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateConfig('climateIntensity', v)}
+                />
+              )}
+            </div>
+
+            {/* Autoestéreo Car Audio Interactivo (1-DIN) */}
+            <div className="space-y-3 rounded-2xl border border-rose-500/30 bg-slate-950/65 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Disc3 className="h-5 w-5 text-rose-400" />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">
+                      Autoestéreo Car Audio (1-DIN)
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Estéreo 1-DIN interactivo con pantalla LED marquee y botón EXTRA BASS
+                    </p>
+                  </div>
+                </div>
+                <TouchToggle
+                  checked={config.carStereoEnabled}
+                  label="Activar Autoestéreo 1-DIN"
+                  onChange={(v) => onUpdateConfig('carStereoEnabled', v)}
+                />
+              </div>
+
+              {config.carStereoEnabled && (
+                <div className="space-y-3 pt-1">
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { id: 'red', label: 'Rojo' },
+                        { id: 'cyan', label: 'Cyan' },
+                        { id: 'amber', label: 'Ámbar' },
+                        { id: 'rgb', label: 'RGB' },
+                      ] as Array<{ id: CarStereoLedColor; label: string }>
+                    ).map((lc) => (
+                      <button
+                        key={lc.id}
+                        type="button"
+                        onClick={() => onUpdateConfig('carStereoLedColor', lc.id)}
+                        className={`min-h-[38px] rounded-xl border text-xs font-extrabold transition ${
+                          config.carStereoLedColor === lc.id
+                            ? 'border-rose-400 bg-rose-500/20 text-white'
+                            : 'border-slate-700 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        {lc.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <input
+                    type="text"
+                    value={config.carStereoText}
+                    onChange={(e) => onUpdateConfig('carStereoText', e.target.value)}
+                    placeholder={config.songTitle || 'Texto Pantalla (ej. EPIC BASS • EL COMPA MX)'}
+                    className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-bold text-white outline-none focus:border-rose-400"
+                  />
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <TouchSlider
+                      label="Escala estéreo"
+                      value={config.carStereoScale}
+                      min={0.5}
+                      max={1.4}
+                      step={0.02}
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) => onUpdateConfig('carStereoScale', v)}
+                    />
+                    <TouchSlider
+                      label="Posición vertical (Y)"
+                      value={config.carStereoY}
+                      min={15}
+                      max={92}
+                      step={0.5}
+                      unit="%"
+                      onChange={(v) => onUpdateConfig('carStereoY', v)}
+                    />
+                    <TouchSlider
+                      label="Opacidad"
+                      value={config.carStereoOpacity}
+                      min={0.3}
+                      max={1}
+                      step={0.05}
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) => onUpdateConfig('carStereoOpacity', v)}
+                    />
+                    <TouchSlider
+                      label="Brillo display LED"
+                      value={config.carStereoBrightness}
+                      min={0.4}
+                      max={1.5}
+                      step={0.05}
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) => onUpdateConfig('carStereoBrightness', v)}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Cámara: Ken Burns & Bass Shake */}
+            <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/65 p-4">
+              <div className="flex items-center gap-2">
+                <Camera className="h-5 w-5 text-sky-400" />
+                <h3 className="text-sm font-extrabold text-white">Cámara (Ken Burns y Temblor)</h3>
+              </div>
+
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-white">
+                    Movimiento Ken Burns (paneo/zoom lento)
+                  </span>
+                  <TouchToggle
+                    checked={config.kenBurnsEnabled}
+                    label="Activar movimiento Ken Burns"
+                    onChange={(v) => onUpdateConfig('kenBurnsEnabled', v)}
+                  />
+                </div>
+                {config.kenBurnsEnabled && (
+                  <TouchSlider
+                    label="Intensidad Ken Burns"
+                    value={config.kenBurnsIntensity}
+                    min={0.2}
+                    max={1.5}
+                    step={0.05}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) => onUpdateConfig('kenBurnsIntensity', v)}
+                  />
+                )}
+              </div>
+
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-white">
+                    Temblor de cámara (Bass Shake)
+                  </span>
+                  <TouchToggle
+                    checked={config.fxCameraShake}
+                    label="Activar temblor de cámara"
+                    onChange={(v) => onUpdateConfig('fxCameraShake', v)}
+                  />
+                </div>
+                {config.fxCameraShake && (
+                  <TouchSlider
+                    label="Fuerza de temblor"
+                    value={config.fxCameraShakeIntensity}
+                    min={0.1}
+                    max={1.5}
+                    step={0.05}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) => onUpdateConfig('fxCameraShakeIntensity', v)}
+                  />
+                )}
+              </div>
+            </div>
+
             {/* Colorimetría Rápida */}
             <div className="space-y-3 rounded-2xl border border-sky-500/30 bg-slate-950/65 p-4">
               <div className="flex items-center gap-2">
@@ -2114,6 +2658,131 @@ export const ControlsPanel: React.FC<ControlsPanelProps> = ({
               >
                 Restablecer ajustes de fábrica
               </button>
+            </div>
+          </>
+        )}
+
+        {activeTab === 'audio' && (
+          <>
+            {/* Audio Pro: Bass Boost + Reverb + Slowed+Bass + Comparar */}
+            <div className="space-y-4 rounded-2xl border border-emerald-500/35 bg-slate-950/65 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Volume2 className="h-5 w-5 text-emerald-400" />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">
+                      Audio Pro: Bass Boost + Reverb + Slowed
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Se aplica en vivo, al exportar MP4 y en Solo Audio (WAV)
+                    </p>
+                  </div>
+                </div>
+                <TouchToggle
+                  checked={config.bassBoostEnabled}
+                  label="Activar Bass Boost Real"
+                  onChange={(v) => onUpdateConfig('bassBoostEnabled', v)}
+                />
+              </div>
+
+              {config.bassBoostEnabled && (
+                <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                  <TouchSlider
+                    label="Ganancia de bajo Epicenter (+dB)"
+                    value={config.bassBoostGainDb}
+                    min={0}
+                    max={12}
+                    step={0.5}
+                    formatValue={(v) => `+${v.toFixed(1)} dB`}
+                    onChange={(v) => onUpdateConfig('bassBoostGainDb', v)}
+                  />
+                  <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
+                    <span className="text-xs font-semibold text-slate-200">
+                      Sub-bass Subwoofer Pump
+                    </span>
+                    <TouchToggle
+                      checked={config.bassBoostSubPump}
+                      label="Sub-bass Subwoofer Pump"
+                      onChange={(v) => onUpdateConfig('bassBoostSubPump', v)}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Reverb Envolvente */}
+              <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-extrabold text-white">
+                      Reverb Envolvente (Slowed + Reverb + Bass)
+                    </span>
+                    <p className="text-[10px] text-slate-400">
+                      ConvolverNode sintético estéreo sin archivos externos
+                    </p>
+                  </div>
+                  <TouchToggle
+                    checked={config.reverbEnabled}
+                    label="Activar Reverb Envolvente"
+                    onChange={(v) => onUpdateConfig('reverbEnabled', v)}
+                  />
+                </div>
+                {config.reverbEnabled && (
+                  <TouchSlider
+                    label="Mezcla de Reverb"
+                    value={config.reverbMix}
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) => onUpdateConfig('reverbMix', v)}
+                  />
+                )}
+              </div>
+
+              {/* Slowed + Bass */}
+              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                <TouchSlider
+                  label="Modo Slowed + Bass (Velocidad / Pitch)"
+                  value={config.audioPlaybackRate}
+                  min={0.85}
+                  max={1.1}
+                  step={0.01}
+                  formatValue={(v) =>
+                    v < 0.99
+                      ? `${v.toFixed(2)}x (Slowed)`
+                      : v > 1.01
+                        ? `${v.toFixed(2)}x (Fast)`
+                        : '1.00x (Normal)'
+                  }
+                  onChange={(v) => onUpdateConfig('audioPlaybackRate', v)}
+                />
+              </div>
+
+              {/* Comparar (Original / Epicenter) + Exportar solo Audio WAV */}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={onToggleCompareBypass}
+                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-extrabold transition active:scale-95 ${
+                    compareBypass
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-400/50'
+                  }`}
+                >
+                  <Sliders className="h-4 w-4" />
+                  {compareBypass ? 'Escuchando: ORIGINAL (Bypass)' : 'Comparar (Original / Epicenter)'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onExportAudioWav}
+                  disabled={!hasAudio}
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-3 text-xs font-extrabold text-emerald-200 transition active:scale-95 disabled:opacity-40"
+                >
+                  <Volume2 className="h-4 w-4" />
+                  Exportar solo Audio (WAV)
+                </button>
+              </div>
             </div>
           </>
         )}

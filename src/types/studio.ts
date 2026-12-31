@@ -9,14 +9,31 @@ export type WaveStyle =
   | 'avee_arches'
   | 'reflected_bars'
   | 'trap_ring'
-  | 'electric_bolts';
+  | 'electric_bolts'
+  | 'auto_tachometer'
+  | 'eq_3d_floor'
+  | 'plasma_bolt';
 
 export type ParticleKind = 'sparks' | 'dust' | 'rain' | 'bokeh';
 export type HeadlightColorPreset = 'white_cyan' | 'yellow' | 'blue' | 'red';
 export type ColorGradePreset = 'normal' | 'night_blue' | 'warm_cinema';
+export type ClimateStyle =
+  | 'normal'
+  | 'golden_hour'
+  | 'daylight_pro'
+  | 'rain_storm'
+  | 'desert_dust'
+  | 'retro_vhs';
+export type CarStereoLedColor = 'red' | 'cyan' | 'amber' | 'rgb';
+export type LyricStyle = 'neon_glow' | 'clean_subtitle' | 'corrido_style';
 export type CornerPosition = 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right';
 export type LogoIntroStyle = 'zoom_glow' | 'flash_pop';
 export type WatermarkMode = 'corner_static' | 'slow_drift';
+
+export interface LyricLine {
+  timeSec: number;
+  text: string;
+}
 
 export type SpeakerLayout = '1' | '2' | '3' | 'custom';
 export type CenterMode = 'logo' | 'text' | 'both' | 'none';
@@ -37,12 +54,14 @@ export interface StudioConfig {
   clipDurationSeconds: number;
   audioPlaybackRate: number; // 0.85 .. 1.10 (Slowed + Bass)
 
-  // Real Bass Boost (Epicenter 50-80 Hz DSP)
+  // Real Bass Boost (Epicenter 50-80 Hz DSP) & Reverb
   bassBoostEnabled: boolean;
   bassBoostGainDb: number; // 0 .. 12 dB
   bassBoostSubPump: boolean;
+  reverbEnabled: boolean;
+  reverbMix: number; // 0 .. 1
 
-  // Background framing, Video Loop & Colorimetry
+  // Background framing, Video Loop, Ken Burns, Carousel & Colorimetry
   backgroundZoom: number;
   backgroundPositionX: number;
   backgroundPositionY: number;
@@ -51,9 +70,16 @@ export interface StudioConfig {
   bgVideoSpeed: number; // 0.25 .. 2.0
   bgVideoOpacity: number; // 0.1 .. 1.0
   bgVideoVolume: number; // 0 .. 1.0 (default 0)
+  kenBurnsEnabled: boolean;
+  kenBurnsIntensity: number; // 0.2 .. 1.5
+  autoDropCarouselEnabled: boolean;
   colorContrast: number; // 0.7 .. 1.5
   colorSaturation: number; // 0.4 .. 1.8
   colorTint: ColorGradePreset;
+
+  // Climate / Visual Environment Style
+  climateStyle: ClimateStyle;
+  climateIntensity: number; // 0.2 .. 1.5
 
   // Sound wave & bass reaction
   showWaveform: boolean;
@@ -84,6 +110,25 @@ export interface StudioConfig {
   aveeShowPlayer: boolean;
   aveeShowBottomWave: boolean;
 
+  // Autoestéreo Car Audio (1-DIN)
+  carStereoEnabled: boolean;
+  carStereoScale: number; // 0.5 .. 1.4
+  carStereoOpacity: number; // 0.3 .. 1.0
+  carStereoY: number; // 15 .. 92 %
+  carStereoLedColor: CarStereoLedColor;
+  carStereoText: string;
+  carStereoBrightness: number; // 0.4 .. 1.5
+
+  // Letras Sincronizadas (Lyric Video)
+  lyricsEnabled: boolean;
+  lyricsRawText: string;
+  lyricsLines: LyricLine[];
+  lyricsY: number; // 12 .. 88 %
+  lyricsFontSize: number; // 28 .. 78 px
+  lyricsStyle: LyricStyle;
+  lyricsTimeOffset: number; // -3.0 .. 3.0 s
+  lyricsBassPulse: number; // 0 .. 1.0
+
   // Faros Reactivos, Humo y Ambiente
   headlightsEnabled: boolean;
   headlightColor: HeadlightColorPreset;
@@ -108,6 +153,12 @@ export interface StudioConfig {
 
   freqMeterEnabled: boolean;
   freqMeterCorner: CornerPosition;
+
+  analogVuEnabled: boolean;
+  analogVuCorner: CornerPosition;
+
+  splMeterEnabled: boolean;
+  splMeterCorner: CornerPosition;
 
   underglowEnabled: boolean;
   underglowY: number; // 40 .. 95 %
@@ -220,6 +271,8 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   bassBoostEnabled: false,
   bassBoostGainDb: 6.5,
   bassBoostSubPump: true,
+  reverbEnabled: false,
+  reverbMix: 0.35,
 
   backgroundZoom: 1.06,
   backgroundPositionX: 52,
@@ -229,9 +282,15 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   bgVideoSpeed: 1.0,
   bgVideoOpacity: 1.0,
   bgVideoVolume: 0,
+  kenBurnsEnabled: false,
+  kenBurnsIntensity: 0.7,
+  autoDropCarouselEnabled: false,
   colorContrast: 1.05,
   colorSaturation: 1.05,
   colorTint: 'normal',
+
+  climateStyle: 'normal',
+  climateIntensity: 0.85,
 
   showWaveform: true,
   waveStyle: 'split_center',
@@ -259,6 +318,23 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
   aveeShowPlayer: true,
   aveeShowBottomWave: true,
 
+  carStereoEnabled: false,
+  carStereoScale: 0.95,
+  carStereoOpacity: 0.95,
+  carStereoY: 76,
+  carStereoLedColor: 'red',
+  carStereoText: '',
+  carStereoBrightness: 1.0,
+
+  lyricsEnabled: false,
+  lyricsRawText: '',
+  lyricsLines: [],
+  lyricsY: 22,
+  lyricsFontSize: 44,
+  lyricsStyle: 'neon_glow',
+  lyricsTimeOffset: 0,
+  lyricsBassPulse: 0.45,
+
   headlightsEnabled: false,
   headlightColor: 'white_cyan',
   headlightIntensity: 0.85,
@@ -281,6 +357,12 @@ export const DEFAULT_STUDIO_CONFIG: StudioConfig = {
 
   freqMeterEnabled: false,
   freqMeterCorner: 'top_right',
+
+  analogVuEnabled: false,
+  analogVuCorner: 'bottom_left',
+
+  splMeterEnabled: false,
+  splMeterCorner: 'bottom_right',
 
   underglowEnabled: false,
   underglowY: 73,

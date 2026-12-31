@@ -18,6 +18,8 @@ export interface ExportOptions {
   audioContext: AudioContext;
   backgroundImg: HTMLImageElement | null;
   backgroundVideo?: HTMLVideoElement | null;
+  backgroundImages?: HTMLImageElement[];
+  bassDrops?: number[];
   logoImg: HTMLImageElement | null;
   speakerImg: HTMLImageElement | null;
   fps?: number;
@@ -204,7 +206,7 @@ async function resampleAndTrimTo48kStereo(
   }
   fadeGain.connect(offlineCtx.destination);
 
-  if (bassBoost.enabled) {
+  if (bassBoost.enabled || bassBoost.reverbEnabled) {
     const dsp = createBassBoostChain(offlineCtx, bassBoost);
     src.connect(dsp.input);
     dsp.output.connect(fadeGain);
@@ -382,6 +384,8 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
     audioContext,
     backgroundImg,
     backgroundVideo = null,
+    backgroundImages = [],
+    bassDrops = [],
     logoImg,
     speakerImg,
     fps = config.exportFps || 30,
@@ -397,11 +401,11 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
   const { width: outW, height: outH } = getFormatDimensions(config.videoFormat);
 
   // Step 1: ALWAYS normalize & trim the audio segment to 48000 Hz stereo via OfflineAudioContext
-  // applying Bass Boost DSP, Slowed+Bass playbackRate, and Fade In/Out if enabled
+  // applying Bass Boost DSP, Reverb, Slowed+Bass playbackRate, and Fade In/Out if enabled
   onProgress?.(
     0.02,
-    config.bassBoostEnabled
-      ? `Aplicando Bass Boost (+${config.bassBoostGainDb} dB) y normalizando a 48 kHz...`
+    config.bassBoostEnabled || config.reverbEnabled
+      ? `Aplicando Audio Pro (+${config.bassBoostGainDb} dB) y normalizando a 48 kHz...`
       : 'Normalizando audio a 48 kHz estéreo (OfflineAudioContext)...'
   );
   const normalizedAudio48k = await resampleAndTrimTo48kStereo(
@@ -412,6 +416,8 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
       enabled: config.bassBoostEnabled,
       gainDb: config.bassBoostGainDb,
       subPump: config.bassBoostSubPump,
+      reverbEnabled: config.reverbEnabled,
+      reverbMix: config.reverbMix,
     },
     playbackRate,
     config.exportFadeInOut
@@ -433,6 +439,8 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
         normalizedAudio48k,
         backgroundImg,
         backgroundVideo,
+        backgroundImages,
+        bassDrops,
         logoImg,
         speakerImg,
         fps,
@@ -486,6 +494,8 @@ export async function exportUltraBassVideo(options: ExportOptions): Promise<Expo
     audioContext,
     backgroundImg,
     backgroundVideo,
+    backgroundImages,
+    bassDrops,
     logoImg,
     speakerImg,
     fps,
@@ -523,6 +533,8 @@ async function exportWithWebCodecs(params: {
   normalizedAudio48k: AudioBuffer;
   backgroundImg: HTMLImageElement | null;
   backgroundVideo: HTMLVideoElement | null;
+  backgroundImages: HTMLImageElement[];
+  bassDrops: number[];
   logoImg: HTMLImageElement | null;
   speakerImg: HTMLImageElement | null;
   fps: number;
@@ -539,6 +551,8 @@ async function exportWithWebCodecs(params: {
     normalizedAudio48k,
     backgroundImg,
     backgroundVideo,
+    backgroundImages,
+    bassDrops,
     logoImg,
     speakerImg,
     fps,
@@ -702,6 +716,8 @@ async function exportWithWebCodecs(params: {
         metrics,
         backgroundImg,
         backgroundVideo,
+        backgroundImages,
+        bassDrops,
         logoImg,
         speakerImg,
         clipTimeSec: clipTime,
@@ -769,6 +785,8 @@ async function exportWithMediaRecorder(params: {
   audioContext: AudioContext;
   backgroundImg: HTMLImageElement | null;
   backgroundVideo: HTMLVideoElement | null;
+  backgroundImages: HTMLImageElement[];
+  bassDrops: number[];
   logoImg: HTMLImageElement | null;
   speakerImg: HTMLImageElement | null;
   fps: number;
@@ -785,6 +803,8 @@ async function exportWithMediaRecorder(params: {
     audioContext,
     backgroundImg,
     backgroundVideo,
+    backgroundImages,
+    bassDrops,
     logoImg,
     speakerImg,
     fps,
@@ -835,6 +855,8 @@ async function exportWithMediaRecorder(params: {
     metrics: initialMetrics,
     backgroundImg,
     backgroundVideo,
+    backgroundImages,
+    bassDrops,
     logoImg,
     speakerImg,
     clipTimeSec: 0,
@@ -980,6 +1002,8 @@ async function exportWithMediaRecorder(params: {
         metrics,
         backgroundImg,
         backgroundVideo,
+        backgroundImages,
+        bassDrops,
         logoImg,
         speakerImg,
         clipTimeSec: clampedElapsed,
@@ -1050,4 +1074,83 @@ export function downloadVideoBlob(blob: Blob, filename: string): void {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 15_000);
+}
+
+/**
+ * Exports ONLY the processed audio clip (Bass Boost + Slowed+Bass + Reverb + Fade In/Out)
+ * as a 48 kHz 16-bit stereo WAV file without rendering video.
+ */
+export async function exportAudioWav(
+  config: StudioConfig,
+  audioBuffer: AudioBuffer
+): Promise<{ blob: Blob; filename: string }> {
+  const durationSec = Math.max(1, config.clipDurationSeconds);
+  const offsetSec = Math.max(0, config.audioStartOffsetSeconds);
+  const playbackRate = Math.max(0.5, Math.min(1.5, config.audioPlaybackRate || 1.0));
+
+  const rendered = await resampleAndTrimTo48kStereo(
+    audioBuffer,
+    offsetSec,
+    durationSec,
+    {
+      enabled: config.bassBoostEnabled,
+      gainDb: config.bassBoostGainDb,
+      subPump: config.bassBoostSubPump,
+      reverbEnabled: config.reverbEnabled,
+      reverbMix: config.reverbMix,
+    },
+    playbackRate,
+    config.exportFadeInOut
+  );
+
+  const blob = encodeWav16BitStereo(rendered);
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  return {
+    blob,
+    filename: `ultra-bass-audio-${stamp}.wav`,
+  };
+}
+
+function encodeWav16BitStereo(buffer: AudioBuffer): Blob {
+  const numChannels = 2;
+  const sampleRate = buffer.sampleRate;
+  const numFrames = buffer.length;
+  const bytesPerSample = 2;
+  const blockAlign = numChannels * bytesPerSample;
+  const dataByteLength = numFrames * blockAlign;
+  const wav = new ArrayBuffer(44 + dataByteLength);
+  const view = new DataView(wav);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataByteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true); // 16-bit
+  writeStr(36, 'data');
+  view.setUint32(40, dataByteLength, true);
+
+  const left = buffer.getChannelData(0);
+  const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
+  let offset = 44;
+  for (let i = 0; i < numFrames; i++) {
+    const l = Math.max(-1, Math.min(1, left[i]));
+    const r = Math.max(-1, Math.min(1, right[i]));
+    view.setInt16(offset, l < 0 ? l * 0x8000 : l * 0x7fff, true);
+    view.setInt16(offset + 2, r < 0 ? r * 0x8000 : r * 0x7fff, true);
+    offset += 4;
+  }
+
+  return new Blob([wav], { type: 'audio/wav' });
 }

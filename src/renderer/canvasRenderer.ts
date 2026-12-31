@@ -1,5 +1,15 @@
 import { BassFrameMetrics } from '../audio/bassAnalyzer';
 import { StudioConfig } from '../types/studio';
+import {
+  applyClimateLayer,
+  drawAnalogVuLayer,
+  drawAutoTachometerWave,
+  drawCarStereoLayer,
+  drawEq3dFloorWave,
+  drawLyricsLayer,
+  drawPlasmaBoltWave,
+  drawSplMeterLayer,
+} from './proV2Layers';
 
 export const VIDEO_WIDTH = 1080;
 export const VIDEO_HEIGHT = 1920;
@@ -318,6 +328,8 @@ export interface RenderFrameParams {
   metrics: BassFrameMetrics;
   backgroundImg: HTMLImageElement | null;
   backgroundVideo?: HTMLVideoElement | null;
+  backgroundImages?: HTMLImageElement[];
+  bassDrops?: number[];
   logoImg: HTMLImageElement | null;
   speakerImg: HTMLImageElement | null;
   clipTimeSec: number;
@@ -335,6 +347,8 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
     metrics,
     backgroundImg,
     backgroundVideo,
+    backgroundImages = [],
+    bassDrops = [],
     logoImg,
     speakerImg,
     clipTimeSec,
@@ -351,7 +365,7 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   ctx.fillRect(0, 0, W, H);
 
   // =========================================================================
-  // 1. BACKGROUND LAYER (Photo OR Video Loop + Colorimetry + Camera Shake & RGB Glitch)
+  // 1. BACKGROUND LAYER (Photo / Auto-Drop Carousel / Video Loop + Ken Burns + Colorimetry)
   // =========================================================================
   const hasVideoBg = Boolean(
     backgroundVideo &&
@@ -359,17 +373,34 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
       backgroundVideo.videoWidth > 0 &&
       backgroundVideo.videoHeight > 0
   );
+
+  let activePhoto: HTMLImageElement | null = backgroundImg;
+  if (!hasVideoBg && config.autoDropCarouselEnabled && backgroundImages.length > 1) {
+    const absSongTime =
+      config.audioStartOffsetSeconds + clipTimeSec * Math.max(0.5, config.audioPlaybackRate || 1);
+    let dropIndex = 0;
+    if (bassDrops.length > 0) {
+      for (let d = 0; d < bassDrops.length; d++) {
+        if (absSongTime >= bassDrops[d]) dropIndex = d + 1;
+      }
+    } else {
+      // Fallback: cycle smoothly every 4 seconds if Auto-Beat wasn't scanned yet
+      dropIndex = Math.floor(clipTimeSec / 4);
+    }
+    activePhoto = backgroundImages[dropIndex % backgroundImages.length] || backgroundImg;
+  }
+
   const bgSource: CanvasImageSource | null = hasVideoBg
     ? backgroundVideo!
-    : backgroundImg && backgroundImg.naturalWidth > 0 && backgroundImg.naturalHeight > 0
-      ? backgroundImg
+    : activePhoto && activePhoto.naturalWidth > 0 && activePhoto.naturalHeight > 0
+      ? activePhoto
       : null;
   const bgW = hasVideoBg
     ? backgroundVideo!.videoWidth
-    : backgroundImg?.naturalWidth ?? 0;
+    : activePhoto?.naturalWidth ?? 0;
   const bgH = hasVideoBg
     ? backgroundVideo!.videoHeight
-    : backgroundImg?.naturalHeight ?? 0;
+    : activePhoto?.naturalHeight ?? 0;
 
   if (bgSource && bgW > 0 && bgH > 0) {
     const scaleBase = Math.max(W / bgW, H / bgH);
@@ -381,15 +412,27 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
     const shakeY = Math.cos(frameIndex * 4.3) * shakeFactor * 12;
     const shakeRot = Math.sin(frameIndex * 2.9) * shakeFactor * 0.014;
 
+    // Ken Burns slow pan/zoom on still photos
+    const progress = Math.min(1, Math.max(0, clipTimeSec / Math.max(1, clipDurationSec)));
+    const kbZoom =
+      !hasVideoBg && config.kenBurnsEnabled
+        ? progress * 0.14 * (config.kenBurnsIntensity || 0.7)
+        : 0;
+    const kbPanX =
+      !hasVideoBg && config.kenBurnsEnabled
+        ? Math.sin(progress * Math.PI) * 28 * (config.kenBurnsIntensity || 0.7)
+        : 0;
+
     const dynamicScale =
       config.backgroundZoom +
+      kbZoom +
       metrics.bassPunch * config.backgroundBassPump +
       Math.min(0.015, metrics.bassEnergy * config.backgroundBassPump * 0.25) +
       shakeZoom;
 
     const drawW = bgW * scaleBase * dynamicScale;
     const drawH = bgH * scaleBase * dynamicScale;
-    const drawX = (W - drawW) * (config.backgroundPositionX / 100);
+    const drawX = (W - drawW) * (config.backgroundPositionX / 100) + kbPanX;
     const drawY = (H - drawH) * (config.backgroundPositionY / 100);
 
     ctx.save();
@@ -420,6 +463,9 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
 
     // Fast Safari-safe Colorimetry (Contrast, Saturation, Tint)
     applyColorimetryOverlay(ctx, config, W, H);
+
+    // Climate & Weather Visual Environment
+    applyClimateLayer(ctx, config, metrics, clipTimeSec, W, H);
 
     if (metrics.bassPunch > 0.15) {
       ctx.fillStyle = `rgba(255, 255, 255, ${(metrics.bassPunch * 0.045).toFixed(4)})`;
@@ -472,7 +518,7 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   }
 
   // =========================================================================
-  // 3. GLOWING HORIZONTAL BASS WAVEFORM / ARCOS AVEE / BARS / RING / BOLTS
+  // 3. GLOWING HORIZONTAL BASS WAVEFORM / ARCOS AVEE / BARS / TACHOMETER / 3D EQ / PLASMA
   // =========================================================================
   if (config.showWaveform) {
     drawWaveformLayer(ctx, config, metrics, clipTimeSec, clipDurationSec, W, H);
@@ -486,13 +532,17 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   }
 
   // =========================================================================
-  // 5. CIRCULAR LOGO SPECTRUM + TOP CAPSULE + CENTER LOGO / TEXT
+  // 5. CIRCULAR LOGO SPECTRUM + TOP CAPSULE + CENTER LOGO / TEXT + LYRICS
   // =========================================================================
   if (config.fxCircularSpectrum) {
     drawCircularLogoSpectrum(ctx, config, metrics, W, H);
   }
 
   drawBrandOverlayLayer(ctx, config, metrics, logoImg, frameIndex, clipTimeSec, W, H);
+
+  if (config.lyricsEnabled) {
+    drawLyricsLayer(ctx, config, metrics, clipTimeSec, W, H);
+  }
 
   // =========================================================================
   // 5b. AVEE FLOATING PLAYER & BOTTOM WAVE (drawn above logo so always crisp & visible)
@@ -502,10 +552,14 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   }
 
   // =========================================================================
-  // 6. INDEPENDENT LED BASS VU METER (Dual horizontal segmented LED rows + dB)
+  // 6. INDEPENDENT LED BASS VU METER + 1-DIN CAR STEREO
   // =========================================================================
   if (config.showVuMeter) {
     drawLedVuMeterLayer(ctx, config, metrics, W, H);
+  }
+
+  if (config.carStereoEnabled) {
+    drawCarStereoLayer(ctx, config, metrics, clipTimeSec, clipDurationSec, W, H);
   }
 
   // =========================================================================
@@ -520,7 +574,7 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
   }
 
   // =========================================================================
-  // 8. INDEPENDENT BASSHEAD & CREATOR LAYERS (Neon Border, 14.4V Voltmeter, Hz, Watermark)
+  // 8. INDEPENDENT BASSHEAD & CREATOR LAYERS (Neon Border, 14.4V, Hz, Analog VU, SPL, Watermark)
   // =========================================================================
   if (config.neonBorderEnabled) {
     drawNeonBorderLayer(ctx, config, metrics, W, H);
@@ -532,6 +586,14 @@ export function renderUltraBassFrame(params: RenderFrameParams): void {
 
   if (config.freqMeterEnabled) {
     drawFreqMeterLayer(ctx, config, metrics, W, H);
+  }
+
+  if (config.analogVuEnabled) {
+    drawAnalogVuLayer(ctx, config, metrics, W, H);
+  }
+
+  if (config.splMeterEnabled) {
+    drawSplMeterLayer(ctx, config, metrics, W, H);
   }
 
   if (config.watermarkEnabled && config.watermarkText.trim().length > 0) {
@@ -1784,6 +1846,18 @@ function drawWaveformLayer(
   }
   if (config.waveStyle === 'electric_bolts') {
     drawElectricBolts(ctx, config, metrics, clipTimeSec, W, H);
+    return;
+  }
+  if (config.waveStyle === 'auto_tachometer') {
+    drawAutoTachometerWave(ctx, config, metrics, W, H);
+    return;
+  }
+  if (config.waveStyle === 'eq_3d_floor') {
+    drawEq3dFloorWave(ctx, config, metrics, W, H);
+    return;
+  }
+  if (config.waveStyle === 'plasma_bolt') {
+    drawPlasmaBoltWave(ctx, config, metrics, clipTimeSec, W, H);
     return;
   }
   if (config.waveStyle === 'avee_arches') {
